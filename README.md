@@ -1,0 +1,90 @@
+# bluetooth-manager
+
+Interactive terminal Bluetooth manager for Ubuntu. Talks to BlueZ directly over D-Bus and automates the annoying parts of scanning, pairing, trusting and connecting.
+
+## Features
+
+- **Smart connect** (`Enter`): pair → trust → connect in one step. Scans first if the device isn't in range, pauses scanning while connecting, retries with backoff and explains failures.
+- **Stale-bond repair**: on authentication failures the device is removed, rediscovered and paired again (also manual via `R`).
+- **Favorites** (`f`): auto-reconnect on startup, after link loss and when the device comes into range.
+- **Audio**: on connect, switches to the high-quality A2DP profile and makes the device the default output, moving running streams. `h` toggles A2DP ↔ headset (mic), `u` sets it as output.
+- **Built-in pairing agent**: PIN, passkey and confirmation prompts appear in the UI.
+- **Adapter control**: power (with rfkill unblock), discoverable, pairable, rename, power-cycle reset, multiple adapters.
+- **Detailed info**: RSSI with signal history, Tx power, battery, class, vendor, profiles/services, audio state.
+
+## Requirements
+
+Ubuntu 24.04 (or similar) with BlueZ 5.x and PipeWire (pipewire-pulse) or PulseAudio.
+
+```sh
+sudo apt install build-essential cmake pkg-config libglib2.0-dev libnotcurses-core-dev \
+                 bluez pulseaudio-utils rfkill
+```
+
+`pulseaudio-utils` provides `pactl`, used for audio switching; it works with PipeWire too.
+
+## Build & install
+
+```sh
+cmake -B build
+cmake --build build
+./build/bluetooth-manager          # run from the build directory
+sudo cmake --install build         # installs to /usr/local/bin
+```
+
+The Bluetooth service must be running: `sudo systemctl enable --now bluetooth`.
+
+## Usage
+
+```sh
+bluetooth-manager
+```
+
+Use a terminal of at least 72×20 with UTF-8 and true color for the intended look.
+
+| Key | Action |
+|---|---|
+| `↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `g`/`G` | Move selection |
+| `Enter` | Smart connect (menu if already connected) |
+| `Space`/`m`/`→` | Device menu |
+| `c` / `d` | Connect only / disconnect |
+| `p` / `t` / `b` | Pair + trust / toggle trust / toggle block |
+| `x` / `R` / `n` | Remove / re-pair / rename |
+| `f` | Toggle favorite (auto-reconnect) |
+| `h` / `u` | Toggle audio profile / use as audio output |
+| `s` | Scan on/off |
+| `a` / `o` | Adapter menu / settings |
+| `Tab` / `/` / `Esc` | Cycle filter / search / clear search |
+| `?` / `q` | Help / quit |
+
+In menus: `↑`/`↓` select, `Enter` or `1`–`9` choose, `q`, `←` or `Backspace` cancel.
+
+### First pairing
+
+Put the device into pairing mode, start scanning with `s`, select it and press `Enter`. If pairing keeps failing, press `R` and also clear the pairing memory on the device itself.
+
+## Configuration
+
+Settings (`o`) are saved to `~/.config/bluetooth-manager/config.ini`:
+
+| Setting | Default |
+|---|---|
+| Auto power-on adapter (unblock rfkill) | on |
+| Start scanning on launch | on |
+| Auto-trust devices after pairing | on |
+| Auto-reconnect favorites | on |
+| Pause scanning while pairing/connecting | on |
+| Auto re-pair on stale bond / auth failure | on |
+| Auto-accept confirmation for my own pairings | on |
+| Switch audio output to device on connect | on |
+| Force A2DP profile on connect | on |
+| Hide devices without a name | off |
+| Scan transport (auto / BR/EDR / LE) | auto |
+
+Favorites are stored in the same file under `[devices]`.
+
+## Notes
+
+- While running, the app registers itself as the default BlueZ pairing agent until it quits.
+- RSSI is only reported while scanning, so connected devices show no signal unless a scan is running.
+- A single `Esc` press is only processed together with the next key (a notcurses 3.0.7 limitation); use `q` or `←` to close menus instantly.
