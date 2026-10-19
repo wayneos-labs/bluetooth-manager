@@ -1,0 +1,29 @@
+# bluetooth-manager
+
+TUI Bluetooth manager for Ubuntu. Goal: painless scan / pair / trust / connect, plus smart automation (auto-trust on pair, auto-reconnect, auto audio sink + A2DP↔HFP profile switching). Modern UI, rich device info, interactive menus.
+
+## Stack
+- C17, CMake (CLion project)
+- BlueZ via D-Bus (`org.bluez`, GIO `GDBus`) — no `bluetoothctl` output parsing
+- Pairing agent: own `org.bluez.Agent1` implementation
+- Audio: PipeWire (`wpctl` / pactl-compatible)
+- UI: notcurses (`libnotcurses-dev`)
+- Event loop: GLib main loop
+
+## Target system
+Ubuntu 24.04, BlueZ 5.72, PipeWire 1.0.5
+
+## Build
+cmake -B build && cmake --build build
+./build/bluetooth-manager
+
+## Layout (src/)
+- `bluez.c` D-Bus model (ObjectManager, cached props, async calls)
+- `agent.c` Agent1 · `smart.c` automation (pair→trust→connect, retries, re-pair, auto-reconnect, audio)
+- `audio.c` pactl (LC_ALL=C) · `ui.c` notcurses rendering + modals · `main.c` keys, menus, agent prompts
+- Config: `~/.config/bluetooth-manager/config.ini`
+
+## Notes
+- notcurses 3.0.7: lone Esc is never delivered; it arrives as Alt+next key (split in `main.c`).
+- New deps need approval.
+- Real hardware needed for BT tests; keep D-Bus logic separable from UI.

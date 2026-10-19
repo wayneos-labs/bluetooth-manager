@@ -1,0 +1,901 @@
+#include "ui.h"
+#include "app.h"
+#include "audio.h"
+#include "config.h"
+#include "info.h"
+#include "smart.h"
+#include <stdarg.h>
+#include <string.h>
+
+/* Catppuccin Mocha */
+#define C_BG     0x1e1e2e
+#define C_SURF   0x313244
+#define C_SEL    0x45475a
+#define C_BORDER 0x585b70
+#define C_TEXT   0xcdd6f4
+#define C_SUB    0xa6adc8
+#define C_DIM    0x6c7086
+#define C_BLUE   0x89b4fa
+#define C_GREEN  0xa6e3a1
+#define C_YELLOW 0xf9e2af
+#define C_RED    0xf38ba8
+#define C_MAUVE  0xcba6f7
+#define C_TEAL   0x94e2d5
+#define C_PEACH  0xfab387
+
+static struct notcurses *nc;
+static struct ncplane *P;
+
+static char *sel_addr;
+static int sel_idx;
+static int scroll;
+static int filter;
+static char *search;
+static const char *filter_names[] = {"all", "paired", "nearby", "connected", "favorites"};
+
+static const char *spin[] = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
+
+typedef enum { M_MENU, M_PROMPT, M_INFO } ModalKind;
+
+typedef struct {
+  ModalKind kind;
+  char *title, *text, *tag;
+  GPtrArray *items;
+  int sel;
+  GString *input;
+  gboolean numeric;
+  MenuCb mcb;
+  PromptCb pcb;
+  gpointer ud;
+  GDestroyNotify free_ud;
+} Modal;
+
+static GPtrArray *modals;
+
+/* ---------- drawing primitives ---------- */
+
+static const char *spinner(void) {
+  return spin[(g_get_monotonic_time() / 90000) % G_N_ELEMENTS(spin)];
+}
+
+static int char_w(gunichar c) {
+  if (g_unichar_iszerowidth(c))
+    return 0;
+  return g_unichar_iswide(c) ? 2 : 1;
+}
+
+static int text_w(const char *s) {
+  int w = 0;
+  for (const char *p = s; p && *p; p = g_utf8_next_char(p))
+    w += char_w(g_utf8_get_char(p));
+  return w;
+}
+
+/* bytes of s that fit into cols columns */
+static int fit(const char *s, int cols, int *width) {
+  int w = 0;
+  const char *p = s;
+  while (*p) {
+    int cw = char_w(g_utf8_get_char(p));
+    if (w + cw > cols)
+      break;
+    w += cw;
+    p = g_utf8_next_char(p);
+  }
+  if (width)
+    *width = w;
+  return p - s;
+}
+
+static void bg(uint32_t c) { ncplane_set_bg_rgb(P, c); }
+static void bold(gboolean on) { ncplane_set_styles(P, on ? NCSTYLE_BOLD : NCSTYLE_NONE); }
+
+static int put(int y, int x, int maxw, uint32_t fg, const char *s) {
+  if (!s || maxw <= 0)
+    return 0;
+  int w;
+  int bytes = fit(s, maxw, &w);
+  if (!bytes)
+    return 0;
+  ncplane_set_fg_rgb(P, fg);
+  ncplane_putnstr_yx(P, y, x, bytes, s);
+  return w;
+}
+
+G_GNUC_PRINTF(5, 6)
+static int putf(int y, int x, int maxw, uint32_t fg, const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  g_autofree char *s = g_strdup_vprintf(fmt, ap);
+  va_end(ap);
+  return put(y, x, maxw, fg, s);
+}
+
+static void fill(int y, int x, int h, int w, uint32_t color) {
+  bg(color);
+  ncplane_set_fg_rgb(P, C_TEXT);
+  for (int r = 0; r < h; r++)
+    for (int c = 0; c < w; c++)
+      ncplane_putchar_yx(P, y + r, x + c, ' ');
+}
+
+static void box(int y, int x, int h, int w, uint32_t fg, uint32_t back, const char *title, uint32_t tfg) {
+  uint64_t ch = 0;
+  ncchannels_set_fg_rgb(&ch, fg);
+  ncchannels_set_bg_rgb(&ch, back);
+  ncplane_cursor_move_yx(P, y, x);
+  ncplane_rounded_box(P, 0, ch, y + h - 1, x + w - 1, 0);
+  if (title) {
+    bg(back);
+    bold(TRUE);
+    put(y, x + 2, w - 4, tfg, title);
+    bold(FALSE);
+  }
+}
+
+static uint32_t rssi_color(int rssi) {
+  return rssi >= -60 ? C_GREEN : rssi >= -70 ? C_YELLOW : rssi >= -80 ? C_PEACH : C_RED;
+}
+
+static int signal_bars(int y, int x, gboolean have, int rssi) {
+  static const char *bars[] = {"▂", "▄", "▆", "█"};
+  int level = !have ? 0 : rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : 1;
+  for (int i = 0; i < 4; i++)
+    put(y, x + i, 1, i < level ? rssi_color(rssi) : C_BORDER, bars[i]);
+  return 4;
+}
+
+static uint32_t batt_color(int pct) {
+  return pct > 50 ? C_GREEN : pct > 20 ? C_YELLOW : C_RED;
+}
+
+/* ---------- device list ---------- */
+
+static gboolean has_rssi(BtDevice *d, gint64 *rssi) {
+  return bz_int(d->dev, "RSSI", rssi);
+}
+
+static int rank(BtDevice *d) {
+  if (bz_bool(d->dev, "Connected")) return 0;
+  if (config_is_fav(d->address)) return 1;
+  if (bz_bool(d->dev, "Paired")) return 2;
+  if (bz_has_name(d)) return 3;
+  return 4;
+}
+
+static gint dev_cmp(gconstpointer a, gconstpointer b) {
+  BtDevice *x = *(BtDevice **)a, *y = *(BtDevice **)b;
+  int rx = rank(x), ry = rank(y);
+  if (rx != ry)
+    return rx - ry;
+  gint64 sx = -200, sy = -200;
+  has_rssi(x, &sx);
+  has_rssi(y, &sy);
+  if (sx != sy)
+    return sy > sx ? 1 : -1;
+  g_autofree char *nx = bz_name(x), *ny = bz_name(y);
+  int c = g_ascii_strcasecmp(nx, ny);
+  return c ? c : strcmp(x->address, y->address);
+}
+
+static gboolean visible_dev(BtDevice *d) {
+  gboolean conn = bz_bool(d->dev, "Connected"), paired = bz_bool(d->dev, "Paired");
+  gint64 r;
+  switch (filter) {
+  case 1: if (!paired) return FALSE; break;
+  case 2: if (!conn && !has_rssi(d, &r)) return FALSE; break;
+  case 3: if (!conn) return FALSE; break;
+  case 4: if (!config_is_fav(d->address)) return FALSE; break;
+  }
+  if (cfg.hide_unnamed && !paired && !bz_has_name(d))
+    return FALSE;
+  if (search && *search) {
+    g_autofree char *name = bz_name(d);
+    g_autofree char *hay = g_utf8_casefold(name, -1);
+    g_autofree char *needle = g_utf8_casefold(search, -1);
+    if (!strstr(hay, needle) && !strcasestr(d->address, search))
+      return FALSE;
+  }
+  return TRUE;
+}
+
+static GPtrArray *visible(void) {
+  GPtrArray *all = bz_devices();
+  GPtrArray *out = g_ptr_array_new();
+  for (guint i = 0; i < all->len; i++)
+    if (visible_dev(all->pdata[i]))
+      g_ptr_array_add(out, all->pdata[i]);
+  g_ptr_array_unref(all);
+  g_ptr_array_sort(out, dev_cmp);
+  return out;
+}
+
+static int find_sel(GPtrArray *list) {
+  for (guint i = 0; sel_addr && i < list->len; i++)
+    if (g_str_equal(((BtDevice *)list->pdata[i])->address, sel_addr))
+      return i;
+  return -1;
+}
+
+static void select_idx(GPtrArray *list, int idx) {
+  if (!list->len) {
+    g_clear_pointer(&sel_addr, g_free);
+    sel_idx = 0;
+    return;
+  }
+  idx = CLAMP(idx, 0, (int)list->len - 1);
+  g_free(sel_addr);
+  sel_addr = g_strdup(((BtDevice *)list->pdata[idx])->address);
+  sel_idx = idx;
+}
+
+static int sync_sel(GPtrArray *list) {
+  int i = find_sel(list);
+  if (i < 0)
+    select_idx(list, sel_idx);  /* device vanished: keep position */
+  else
+    sel_idx = i;
+  return list->len ? sel_idx : -1;
+}
+
+BtDevice *ui_selected(void) {
+  g_autoptr(GPtrArray) list = visible();
+  int i = sync_sel(list);
+  return i >= 0 ? list->pdata[i] : NULL;
+}
+
+void ui_move(int delta) {
+  g_autoptr(GPtrArray) list = visible();
+  int i = sync_sel(list);
+  if (i >= 0)
+    select_idx(list, i + delta);
+  app_dirty();
+}
+
+void ui_cycle_filter(void) {
+  filter = (filter + 1) % G_N_ELEMENTS(filter_names);
+  app_log(LOG_INFO, "Filter: %s", filter_names[filter]);
+}
+
+void ui_set_search(const char *s) {
+  g_free(search);
+  search = s && *s ? g_strdup(s) : NULL;
+  app_dirty();
+}
+
+static void draw_device_row(int y, int x, int w, BtDevice *d, gboolean selected) {
+  uint32_t back = selected ? C_SEL : C_BG;
+  fill(y, x, 1, w, back);
+  bg(back);
+  gboolean conn = bz_bool(d->dev, "Connected"), paired = bz_bool(d->dev, "Paired");
+  gboolean trusted = bz_bool(d->dev, "Trusted"), blocked = bz_bool(d->dev, "Blocked");
+  gint64 rssi = 0;
+  gboolean have_rssi = has_rssi(d, &rssi);
+  g_autofree char *icon = bz_str(d->dev, "Icon");
+  g_autofree char *name = bz_name(d);
+
+  if (selected)
+    put(y, x, 1, C_BLUE, "▌");
+  if (config_is_fav(d->address))
+    put(y, x + 1, 1, C_YELLOW, "★");
+  put(y, x + 3, 1, conn ? C_GREEN : paired ? C_BLUE : C_SUB, info_icon_glyph(icon));
+
+  int right = 14;
+  bold(conn);
+  uint32_t ncol = blocked ? C_RED : conn ? C_TEXT : (paired || have_rssi) ? C_TEXT : C_DIM;
+  put(y, x + 5, w - 5 - right - 1, ncol, name);
+  bold(FALSE);
+
+  int rx = x + w - right;
+  if (d->busy) {
+    g_autofree char *b = g_strdup_printf("%s %s", spinner(), d->busy);
+    int bw = MIN(text_w(b), right);
+    put(y, x + w - bw - 1, bw, C_YELLOW, b);
+    return;
+  }
+  if (blocked)
+    put(y, rx, 1, C_RED, "⊘");
+  else
+    put(y, rx, 1, conn ? C_GREEN : C_BORDER, conn ? "●" : "·");
+  put(y, rx + 1, 1, paired ? C_BLUE : C_BORDER, paired ? "◆" : "·");
+  put(y, rx + 2, 1, trusted ? C_TEAL : C_BORDER, trusted ? "✓" : "·");
+  int pct = bz_battery(d);
+  if (pct >= 0)
+    putf(y, rx + 4, 4, batt_color(pct), "%3d%%", pct);
+  signal_bars(y, rx + 9, have_rssi, (int)rssi);
+}
+
+static void draw_devices(int y, int x, int h, int w) {
+  g_autoptr(GPtrArray) list = visible();
+  g_autofree char *title = NULL;
+  GString *t = g_string_new(NULL);
+  g_string_printf(t, " Devices %u ", list->len);
+  if (filter)
+    g_string_append_printf(t, "· %s ", filter_names[filter]);
+  if (search)
+    g_string_append_printf(t, "· /%s ", search);
+  title = g_string_free(t, FALSE);
+  bg(C_BG);
+  box(y, x, h, w, C_BORDER, C_BG, title, C_BLUE);
+
+  int inner = h - 3;
+  bg(C_BG);
+  put(y + 1, x + 2, w - 4, C_DIM, "   Name");
+  put(y + 1, x + w - 15, 14, C_DIM, "CPT  Bat  Sig");
+
+  if (!list->len) {
+    const char *msg = search || filter ? "No matches — Tab: filter, Esc: clear search"
+                                       : "No devices — press s to scan";
+    put(y + h / 2, x + MAX(2, (w - text_w(msg)) / 2), w - 4, C_DIM, msg);
+    return;
+  }
+  int sel = sync_sel(list);
+  if (sel < scroll)
+    scroll = sel;
+  if (sel >= scroll + inner)
+    scroll = sel - inner + 1;
+  scroll = CLAMP(scroll, 0, MAX(0, (int)list->len - inner));
+  for (int i = 0; i < inner && scroll + i < (int)list->len; i++)
+    draw_device_row(y + 2 + i, x + 1, w - 2, list->pdata[scroll + i], scroll + i == sel);
+  if ((int)list->len > inner) {
+    bg(C_BG);
+    putf(y + h - 1, x + w - 12, 10, C_DIM, " %d/%u ", sel + 1, list->len);
+  }
+}
+
+/* ---------- details ---------- */
+
+typedef struct {
+  int y, x, w, bottom;
+} Cursor;
+
+static gboolean row_ok(Cursor *c) { return c->y < c->bottom; }
+
+static void section(Cursor *c, const char *title) {
+  if (c->y > 0 && row_ok(c))
+    c->y++;
+  if (!row_ok(c))
+    return;
+  bold(TRUE);
+  put(c->y++, c->x, c->w, C_MAUVE, title);
+  bold(FALSE);
+}
+
+static int label(Cursor *c, const char *l) {
+  put(c->y, c->x + 1, 12, C_SUB, l);
+  return c->x + 14;
+}
+
+static void kv(Cursor *c, const char *l, uint32_t col, const char *v) {
+  if (!row_ok(c) || !v)
+    return;
+  int vx = label(c, l);
+  put(c->y++, vx, c->w - 14, col, v);
+}
+
+static char *ago(gint64 t) {
+  if (!t)
+    return g_strdup("never (this session)");
+  gint64 s = (g_get_monotonic_time() - t) / G_USEC_PER_SEC;
+  if (s < 2) return g_strdup("just now");
+  if (s < 120) return g_strdup_printf("%llds ago", (long long)s);
+  return g_strdup_printf("%lldm ago", (long long)s / 60);
+}
+
+static void draw_details(int y, int x, int h, int w) {
+  bg(C_BG);
+  box(y, x, h, w, C_BORDER, C_BG, " Details ", C_BLUE);
+  BtDevice *d = ui_selected();
+  if (!d) {
+    put(y + 2, x + 3, w - 6, C_DIM, "Select a device");
+    return;
+  }
+  Cursor c = {.y = y + 1, .x = x + 2, .w = w - 4, .bottom = y + h - 1};
+  bg(C_BG);
+
+  g_autofree char *alias = bz_name(d);
+  g_autofree char *name = bz_str(d->dev, "Name");
+  g_autofree char *atype = bz_str(d->dev, "AddressType");
+  g_autofree char *icon = bz_str(d->dev, "Icon");
+  g_autofree char *modalias = bz_str(d->dev, "Modalias");
+  gint64 cls = 0, appearance = 0, rssi = 0, txp = 0;
+  gboolean have_cls = bz_int(d->dev, "Class", &cls);
+  gboolean have_app = bz_int(d->dev, "Appearance", &appearance);
+  gboolean have_rssi = has_rssi(d, &rssi);
+  gboolean have_tx = bz_int(d->dev, "TxPower", &txp);
+  gboolean conn = bz_bool(d->dev, "Connected"), paired = bz_bool(d->dev, "Paired");
+
+  bold(TRUE);
+  put(c.y, c.x, 2, C_BLUE, info_icon_glyph(icon));
+  put(c.y++, c.x + 2, c.w - 2, C_TEXT, alias);
+  bold(FALSE);
+  if (name && !g_str_equal(name, alias))
+    kv(&c, "Real name", C_TEXT, name);
+  g_autofree char *addr = g_strdup_printf("%s  (%s)", d->address, atype ? atype : "?");
+  kv(&c, "Address", C_TEXT, addr);
+  g_autofree char *type = have_cls
+      ? g_strdup_printf("%s · %s · class 0x%06llX", info_icon_label(icon), info_major_class(cls), (long long)cls)
+      : g_strdup(info_icon_label(icon));
+  kv(&c, "Type", C_TEXT, type);
+  if (have_app) {
+    g_autofree char *a = g_strdup_printf("0x%04llX", (long long)appearance);
+    kv(&c, "Appearance", C_TEXT, a);
+  }
+  g_autofree char *vendor = info_modalias(modalias);
+  if (!vendor) {
+    g_autoptr(GVariant) md = bz_prop(d->dev, "ManufacturerData");
+    if (md && g_variant_n_children(md) > 0) {
+      guint16 id;
+      g_autoptr(GVariant) val = NULL;
+      g_variant_get_child(md, 0, "{qv}", &id, &val);
+      const char *co = info_company(id);
+      vendor = co ? g_strdup_printf("%s (advertised)", co) : g_strdup_printf("company 0x%04X", id);
+    }
+  }
+  kv(&c, "Vendor", C_TEXT, vendor);
+
+  section(&c, "State");
+  if (row_ok(&c)) {
+    int vx = label(&c, "Connection");
+    if (conn)
+      put(c.y, vx, c.w - 14, C_GREEN,
+          bz_bool(d->dev, "ServicesResolved") ? "● Connected · services ready" : "● Connected");
+    else
+      put(c.y, vx, c.w - 14, C_DIM, "○ Disconnected");
+    c.y++;
+  }
+  kv(&c, "Pairing", paired ? C_BLUE : C_DIM,
+     paired ? (bz_bool(d->dev, "Bonded") ? "◆ Paired · bonded" : "◆ Paired")
+            : bz_bool(d->dev, "LegacyPairing") ? "○ Not paired (legacy PIN)" : "○ Not paired");
+  if (bz_bool(d->dev, "Blocked"))
+    kv(&c, "Trust", C_RED, "⊘ Blocked");
+  else
+    kv(&c, "Trust", bz_bool(d->dev, "Trusted") ? C_TEAL : C_DIM,
+       bz_bool(d->dev, "Trusted") ? "✓ Trusted · auto-accepts connections" : "✗ Not trusted");
+  kv(&c, "Favorite", config_is_fav(d->address) ? C_YELLOW : C_DIM,
+     config_is_fav(d->address) ? "★ Auto-reconnect" : "– (f to add)");
+  if (d->busy) {
+    g_autofree char *b = g_strdup_printf("%s %s", spinner(), d->busy);
+    kv(&c, "Activity", C_YELLOW, b);
+  }
+
+  section(&c, "Signal");
+  if (row_ok(&c)) {
+    int vx = label(&c, "RSSI");
+    if (have_rssi) {
+      int n = putf(c.y, vx, c.w - 14, rssi_color(rssi), "%lld dBm  ", (long long)rssi);
+      signal_bars(c.y, vx + n, TRUE, rssi);
+      const char *q = rssi >= -55 ? "excellent" : rssi >= -67 ? "good" : rssi >= -78 ? "fair" : "weak";
+      put(c.y, vx + n + 5, c.w - 14 - n - 5, C_SUB, q);
+    } else {
+      put(c.y, vx, c.w - 14, C_DIM, conn ? "n/a while connected (scan to measure)" : "not in range / not scanning");
+    }
+    c.y++;
+  }
+  if (d->hist_len > 1 && row_ok(&c)) {
+    static const char *spark[] = {"▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"};
+    int vx = label(&c, "History");
+    int n = MIN(d->hist_len, c.w - 14);
+    for (int i = 0; i < n; i++) {
+      int r = d->rssi_hist[d->hist_len - n + i];
+      int lvl = CLAMP((r + 100) * 8 / 60, 0, 7);
+      put(c.y, vx + i, 1, rssi_color(r), spark[lvl]);
+    }
+    c.y++;
+  }
+  if (have_tx) {
+    g_autofree char *t = g_strdup_printf("%lld dBm", (long long)txp);
+    kv(&c, "Tx power", C_TEXT, t);
+  }
+  g_autofree char *seen = ago(d->last_seen);
+  kv(&c, "Last seen", C_TEXT, seen);
+  int pct = bz_battery(d);
+  if (pct >= 0 && row_ok(&c)) {
+    int vx = label(&c, "Battery");
+    for (int i = 0; i < 10; i++)
+      put(c.y, vx + i, 1, i < (pct + 5) / 10 ? batt_color(pct) : C_BORDER, i < (pct + 5) / 10 ? "█" : "░");
+    putf(c.y++, vx + 11, 6, batt_color(pct), "%d%%", pct);
+  }
+
+  if (conn && smart_is_audio(d)) {
+    const AudioInfo *ai = audio_cached(d->address);
+    section(&c, "Audio");
+    if (!ai->card) {
+      kv(&c, "Status", C_DIM, "no PipeWire card yet");
+    } else {
+      kv(&c, "Profile", C_TEXT, audio_profile_desc(ai, ai->active));
+      if (ai->sink)
+        kv(&c, "Output", ai->is_default ? C_GREEN : C_SUB,
+           ai->is_default ? "● default output" : "○ not default (u to use)");
+      else
+        kv(&c, "Output", C_DIM, "no sink in this profile");
+    }
+  }
+
+  g_auto(GStrv) uuids = bz_strv(d->dev, "UUIDs");
+  if (uuids && *uuids) {
+    section(&c, "Services");
+    int col = 0, colw = MAX(20, (c.w - 1) / 2);
+    for (char **u = uuids; *u && row_ok(&c); u++) {
+      const char *n = info_uuid_name(*u);
+      g_autofree char *s = n ? g_strdup_printf("• %s", n) : g_strdup_printf("• %.8s…", *u);
+      put(c.y, c.x + 1 + col * colw, colw - 1, n ? C_TEXT : C_DIM, s);
+      if (++col * colw + colw > c.w) {
+        col = 0;
+        c.y++;
+      }
+    }
+    if (col)
+      c.y++;
+  }
+}
+
+/* ---------- header, log, footer ---------- */
+
+static void draw_header(int cols) {
+  fill(0, 0, 1, cols, C_SURF);
+  bg(C_SURF);
+  bold(TRUE);
+  int x = put(0, 1, cols, C_BLUE, " ᛒ Bluetooth Manager ") + 1;
+  bold(FALSE);
+  BtAdapter *a = bz_adapter();
+  if (!a) {
+    put(0, x + 1, cols - x, C_RED, "no adapter");
+    return;
+  }
+  g_autofree char *alias = bz_str(a->proxy, "Alias");
+  g_autofree char *addr = bz_str(a->proxy, "Address");
+  g_autofree char *base = g_path_get_basename(a->path);
+  x += putf(0, x, cols - x, C_SUB, " %s · %s · %s ", base, alias ? alias : "?", addr ? addr : "?");
+
+  gboolean pw = bz_bool(a->proxy, "Powered");
+  x += put(0, x + 1, cols - x, pw ? C_GREEN : C_RED, pw ? "● ON" : "○ OFF") + 2;
+  if (bz_bool(a->proxy, "Discovering")) {
+    g_autofree char *s = g_strdup_printf("%s Scanning", spinner());
+    x += put(0, x + 1, cols - x, C_TEAL, s) + 2;
+  } else if (pw) {
+    x += put(0, x + 1, cols - x, C_DIM, "○ Idle") + 2;
+  }
+  if (bz_bool(a->proxy, "Pairable"))
+    x += put(0, x + 1, cols - x, C_MAUVE, "Pairable") + 2;
+  if (bz_bool(a->proxy, "Discoverable"))
+    x += put(0, x + 1, cols - x, C_PEACH, "Visible") + 2;
+
+  g_autoptr(GPtrArray) all = bz_devices();
+  int nc_ = 0, np = 0;
+  for (guint i = 0; i < all->len; i++) {
+    BtDevice *d = all->pdata[i];
+    nc_ += bz_bool(d->dev, "Connected");
+    np += bz_bool(d->dev, "Paired");
+  }
+  g_autoptr(GDateTime) now = g_date_time_new_now_local();
+  g_autofree char *clock = g_date_time_format(now, "%H:%M:%S");
+  g_autofree char *right = g_strdup_printf("%d connected · %d paired · %u seen   %s ", nc_, np, all->len, clock);
+  int rw = text_w(right);
+  if (x + rw < cols)
+    put(0, cols - rw, rw, C_SUB, right);
+}
+
+static void draw_log(int y, int x, int h, int w) {
+  bg(C_BG);
+  box(y, x, h, w, C_BORDER, C_BG, " Events ", C_BLUE);
+  GQueue *q = app_logs();
+  int lines = h - 2;
+  GList *l = q->tail;
+  for (int i = 1; i < lines && l && l->prev; i++)
+    l = l->prev;
+  static const char *glyph[] = {"·", "✔", "⚠", "✖"};
+  static const uint32_t col[] = {C_SUB, C_GREEN, C_YELLOW, C_RED};
+  for (int row = 0; l && row < lines; l = l->next, row++) {
+    LogEntry *e = l->data;
+    g_autoptr(GDateTime) t = g_date_time_new_from_unix_local(e->time / G_USEC_PER_SEC);
+    g_autofree char *ts = g_date_time_format(t, "%H:%M:%S");
+    int yy = y + 1 + row;
+    put(yy, x + 2, 8, C_DIM, ts);
+    put(yy, x + 11, 1, col[e->level], glyph[e->level]);
+    put(yy, x + 13, w - 15, e->level == LOG_INFO ? C_TEXT : col[e->level], e->msg);
+  }
+}
+
+static void draw_footer(int y, int cols) {
+  static const char *keys[][2] = {
+    {"⏎", "connect"}, {"␣", "menu"}, {"s", "scan"}, {"p", "pair"}, {"t", "trust"},
+    {"d", "disconnect"}, {"x", "remove"}, {"f", "fav"}, {"h", "profile"}, {"a", "adapter"},
+    {"o", "settings"}, {"⇥", "filter"}, {"/", "search"}, {"?", "help"}, {"q", "quit"},
+  };
+  fill(y, 0, 1, cols, C_SURF);
+  bg(C_SURF);
+  int x = 1;
+  for (gsize i = 0; i < G_N_ELEMENTS(keys); i++) {
+    int need = text_w(keys[i][0]) + text_w(keys[i][1]) + 3;
+    if (x + need > cols)
+      break;
+    bold(TRUE);
+    x += put(y, x, cols - x, C_BLUE, keys[i][0]);
+    bold(FALSE);
+    x += put(y, x + 1, cols - x, C_SUB, keys[i][1]) + 3;
+  }
+}
+
+/* ---------- modals ---------- */
+
+static GPtrArray *wrap(const char *text, int width) {
+  GPtrArray *out = g_ptr_array_new_with_free_func(g_free);
+  g_auto(GStrv) paras = g_strsplit(text ? text : "", "\n", -1);
+  for (char **p = paras; text && *p; p++) {
+    g_auto(GStrv) words = g_strsplit(*p, " ", -1);
+    GString *line = g_string_new(NULL);
+    for (char **w = words; *w; w++) {
+      if (line->len && text_w(line->str) + 1 + text_w(*w) > width) {
+        g_ptr_array_add(out, g_string_free(line, FALSE));
+        line = g_string_new(NULL);
+      }
+      if (line->len)
+        g_string_append_c(line, ' ');
+      g_string_append(line, *w);
+    }
+    g_ptr_array_add(out, g_string_free(line, FALSE));
+  }
+  return out;
+}
+
+static void draw_modal(Modal *m, int rows, int cols) {
+  int w = MAX(40, text_w(m->title) + 6);
+  for (guint i = 0; m->items && i < m->items->len; i++)
+    w = MAX(w, text_w(m->items->pdata[i]) + 8);
+  g_auto(GStrv) paras = g_strsplit(m->text ? m->text : "", "\n", -1);
+  for (char **p = paras; *p; p++)
+    w = MAX(w, MIN(72, text_w(*p) + 6));
+  w = MIN(w, cols - 4);
+  g_autoptr(GPtrArray) lines = wrap(m->text, w - 6);
+  int items = m->items ? (int)m->items->len : 0;
+  int h = 2 + 1 + lines->len + (lines->len && (items || m->kind == M_PROMPT) ? 1 : 0) + items +
+          (m->kind == M_PROMPT ? 2 : 0) + 2;
+  h = MIN(h, rows - 2);
+  int y = (rows - h) / 2, x = (cols - w) / 2;
+
+  fill(y, x, h, w, C_SURF);
+  g_autofree char *title = g_strdup_printf(" %s ", m->title);
+  box(y, x, h, w, C_BLUE, C_SURF, title, C_BLUE);
+  bg(C_SURF);
+  int yy = y + 2;
+  for (guint i = 0; i < lines->len && yy < y + h - 2; i++)
+    put(yy++, x + 3, w - 6, C_TEXT, lines->pdata[i]);
+  if (lines->len && (items || m->kind == M_PROMPT))
+    yy++;
+
+  int first = 0, room = y + h - 2 - yy;
+  if (items > room)
+    first = CLAMP(m->sel - room + 1, 0, items - room);
+  for (int i = first; i < items && yy < y + h - 2; i++, yy++) {
+    gboolean s = i == m->sel;
+    if (s) {
+      fill(yy, x + 2, 1, w - 4, C_SEL);
+      bold(TRUE);
+    }
+    bg(s ? C_SEL : C_SURF);
+    put(yy, x + 3, 2, C_BLUE, s ? "›" : " ");
+    put(yy, x + 5, w - 8, s ? C_TEXT : C_SUB, m->items->pdata[i]);
+    bold(FALSE);
+  }
+  if (m->kind == M_PROMPT) {
+    fill(yy, x + 3, 1, w - 6, C_BG);
+    bg(C_BG);
+    const char *in = m->input->str;
+    int iw = text_w(in), avail = w - 8;
+    const char *shown = in;
+    while (iw > avail) { /* keep the tail visible */
+      iw -= char_w(g_utf8_get_char(shown));
+      shown = g_utf8_next_char(shown);
+    }
+    int n = put(yy, x + 4, avail, C_TEXT, shown);
+    put(yy, x + 4 + n, 1, C_BLUE, "▏");
+  }
+  bg(C_SURF);
+  const char *hint = m->kind == M_MENU ? "↑↓ select  ⏎ ok  q cancel"
+                   : m->kind == M_PROMPT ? "⏎ ok  esc cancel" : "any key closes";
+  put(y + h - 2, x + w - text_w(hint) - 3, w - 4, C_DIM, hint);
+}
+
+static Modal *modal_new(ModalKind kind, const char *title, const char *text, const char *tag) {
+  if (!modals)
+    modals = g_ptr_array_new();
+  Modal *m = g_new0(Modal, 1);
+  m->kind = kind;
+  m->title = g_strdup(title);
+  m->text = g_strdup(text);
+  m->tag = g_strdup(tag);
+  g_ptr_array_add(modals, m);
+  app_dirty();
+  return m;
+}
+
+static void modal_free(Modal *m) {
+  if (m->free_ud)
+    m->free_ud(m->ud);
+  g_free(m->title);
+  g_free(m->text);
+  g_free(m->tag);
+  if (m->items)
+    g_ptr_array_unref(m->items);
+  if (m->input)
+    g_string_free(m->input, TRUE);
+  g_free(m);
+}
+
+/* removes m from the stack, runs its callback, frees it */
+static void modal_close(Modal *m, int idx, const char *text) {
+  g_ptr_array_remove(modals, m);
+  if (m->kind == M_MENU && m->mcb)
+    m->mcb(idx, m->ud);
+  else if (m->kind == M_PROMPT && m->pcb)
+    m->pcb(text, m->ud);
+  modal_free(m);
+  app_dirty();
+}
+
+void ui_menu(const char *title, const char *text, char **items, int sel, const char *tag,
+             MenuCb cb, gpointer ud, GDestroyNotify free_ud) {
+  Modal *m = modal_new(M_MENU, title, text, tag);
+  m->items = g_ptr_array_new_with_free_func(g_free);
+  for (char **i = items; i && *i; i++)
+    g_ptr_array_add(m->items, g_strdup(*i));
+  m->sel = CLAMP(sel, 0, MAX(0, (int)m->items->len - 1));
+  m->mcb = cb;
+  m->ud = ud;
+  m->free_ud = free_ud;
+}
+
+void ui_prompt(const char *title, const char *text, const char *initial, gboolean numeric,
+               const char *tag, PromptCb cb, gpointer ud, GDestroyNotify free_ud) {
+  Modal *m = modal_new(M_PROMPT, title, text, tag);
+  m->input = g_string_new(initial);
+  m->numeric = numeric;
+  m->pcb = cb;
+  m->ud = ud;
+  m->free_ud = free_ud;
+}
+
+void ui_info(const char *title, const char *text, const char *tag) {
+  modal_new(M_INFO, title, text, tag);
+}
+
+gboolean ui_set_text(const char *tag, const char *text) {
+  for (guint i = 0; modals && i < modals->len; i++) {
+    Modal *m = modals->pdata[i];
+    if (m->tag && g_str_equal(m->tag, tag)) {
+      g_free(m->text);
+      m->text = g_strdup(text);
+      app_dirty();
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+void ui_close_tag(const char *tag) {
+  for (guint i = modals ? modals->len : 0; i > 0; i--) {
+    Modal *m = modals->pdata[i - 1];
+    if (m->tag && g_str_equal(m->tag, tag)) {
+      modal_close(m, -1, NULL);
+      i = modals->len + 1; /* stack may have changed in the callback */
+    }
+  }
+}
+
+gboolean ui_modal_active(void) {
+  return modals && modals->len > 0;
+}
+
+void ui_modal_input(const ncinput *ni) {
+  Modal *m = modals->pdata[modals->len - 1];
+  uint32_t k = ni->id;
+  gboolean enter = k == NCKEY_ENTER || k == '\n' || k == '\r';
+  gboolean esc = k == NCKEY_ESC;
+
+  switch (m->kind) {
+  case M_INFO:
+    modal_close(m, -1, NULL); /* any key */
+    break;
+  case M_MENU: {
+    int n = m->items->len;
+    if (k == NCKEY_UP || k == 'k')
+      m->sel = (m->sel + n - 1) % MAX(n, 1);
+    else if (k == NCKEY_DOWN || k == 'j' || k == NCKEY_TAB)
+      m->sel = (m->sel + 1) % MAX(n, 1);
+    else if (k == NCKEY_HOME)
+      m->sel = 0;
+    else if (k == NCKEY_END)
+      m->sel = MAX(0, n - 1);
+    else if (k >= '1' && k <= '9' && (int)(k - '1') < n)
+      modal_close(m, k - '1', NULL);
+    else if (enter && n)
+      modal_close(m, m->sel, NULL);
+    else if (esc || k == 'q' || k == NCKEY_LEFT || k == NCKEY_BACKSPACE || k == 0x7f)
+      modal_close(m, -1, NULL);
+    break;
+  }
+  case M_PROMPT:
+    if (enter) {
+      g_autofree char *t = g_strdup(m->input->str);
+      modal_close(m, 0, t);
+    } else if (esc || (ncinput_ctrl_p(ni) && (k == 'c' || k == 'C'))) {
+      modal_close(m, -1, NULL);
+    } else if (k == NCKEY_BACKSPACE || k == 0x7f || k == 0x08) {
+      if (m->input->len) {
+        const char *prev = g_utf8_find_prev_char(m->input->str, m->input->str + m->input->len);
+        g_string_truncate(m->input, prev ? (gsize)(prev - m->input->str) : 0);
+      }
+    } else if (!nckey_synthesized_p(k) && k >= 0x20 && !ncinput_ctrl_p(ni)) {
+      if (!m->numeric || g_ascii_isdigit(k))
+        g_string_append_unichar(m->input, k);
+    }
+    break;
+  }
+  app_dirty();
+}
+
+/* ---------- lifecycle & render ---------- */
+
+gboolean ui_init(void) {
+  struct notcurses_options o = {.flags = NCOPTION_SUPPRESS_BANNERS};
+  nc = notcurses_core_init(&o, NULL);
+  if (!nc)
+    return FALSE;
+  P = notcurses_stdplane(nc);
+  uint64_t ch = 0;
+  ncchannels_set_fg_rgb(&ch, C_TEXT);
+  ncchannels_set_bg_rgb(&ch, C_BG);
+  ncplane_set_base(P, " ", 0, ch);
+  return TRUE;
+}
+
+void ui_stop(void) {
+  if (nc)
+    notcurses_stop(nc);
+  nc = NULL;
+}
+
+int ui_input_fd(void) { return notcurses_inputready_fd(nc); }
+
+gboolean ui_next_input(ncinput *ni) {
+  uint32_t id = notcurses_get_nblock(nc, ni);
+  return id != 0 && id != (uint32_t)-1;
+}
+
+gboolean ui_animating(void) {
+  BtAdapter *a = bz_adapter();
+  if (a && bz_bool(a->proxy, "Discovering"))
+    return TRUE;
+  g_autoptr(GPtrArray) all = bz_devices();
+  for (guint i = 0; i < all->len; i++)
+    if (((BtDevice *)all->pdata[i])->busy)
+      return TRUE;
+  return FALSE;
+}
+
+void ui_render(void) {
+  unsigned rows, cols;
+  ncplane_dim_yx(P, &rows, &cols);
+  ncplane_set_styles(P, NCSTYLE_NONE);
+  bg(C_BG);
+  ncplane_erase(P);
+
+  if (rows < 20 || cols < 72) {
+    put(rows / 2, 2, cols - 4, C_YELLOW, "Terminal too small (need 72×20)");
+    notcurses_render(nc);
+    return;
+  }
+  int log_h = MAX(6, (int)rows / 4);
+  int main_h = rows - 2 - log_h;
+  int left_w = CLAMP((int)cols * 11 / 20, 44, (int)cols - 38);
+
+  draw_header(cols);
+  draw_devices(1, 0, main_h, left_w);
+  draw_details(1, left_w, main_h, cols - left_w);
+  draw_log(1 + main_h, 0, log_h, cols);
+  draw_footer(rows - 1, cols);
+  for (guint i = 0; modals && i < modals->len; i++)
+    draw_modal(modals->pdata[i], rows, cols);
+  notcurses_render(nc);
+}

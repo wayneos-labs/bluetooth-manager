@@ -1,0 +1,30 @@
+#pragma once
+#include <notcurses/notcurses.h>
+#include "bluez.h"
+
+typedef void (*MenuCb)(int idx, gpointer ud);            /* idx -1: cancelled */
+typedef void (*PromptCb)(const char *text, gpointer ud); /* NULL: cancelled */
+
+gboolean ui_init(void);
+void ui_stop(void);
+int ui_input_fd(void);
+gboolean ui_next_input(ncinput *ni);
+void ui_render(void);
+gboolean ui_animating(void);
+
+BtDevice *ui_selected(void);
+void ui_move(int delta);
+void ui_cycle_filter(void);
+void ui_set_search(const char *s);
+
+/* Modals are stacked; the callback runs after the modal is closed and
+ * free_ud (if set) when it is destroyed. */
+void ui_menu(const char *title, const char *text, char **items, int sel, const char *tag,
+             MenuCb cb, gpointer ud, GDestroyNotify free_ud);
+void ui_prompt(const char *title, const char *text, const char *initial, gboolean numeric,
+               const char *tag, PromptCb cb, gpointer ud, GDestroyNotify free_ud);
+void ui_info(const char *title, const char *text, const char *tag);
+gboolean ui_set_text(const char *tag, const char *text);
+void ui_close_tag(const char *tag);   /* runs the callback as cancelled */
+gboolean ui_modal_active(void);
+void ui_modal_input(const ncinput *ni);
