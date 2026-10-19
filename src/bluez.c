@@ -1,5 +1,7 @@
 #include "bluez.h"
 #include "app.h"
+#include "hci.h"
+#include <stdlib.h>
 #include <string.h>
 
 static GDBusObjectManager *mgr;
@@ -30,15 +32,18 @@ static void adapter_free(BtAdapter *a) {
   g_free(a);
 }
 
-static void record_rssi(BtDevice *d, GVariant *v) {
-  if (!v || !g_variant_is_of_type(v, G_VARIANT_TYPE_INT16))
-    return;
+static void push_rssi(BtDevice *d, int dbm) {
   d->last_seen = g_get_monotonic_time();
   if (d->hist_len == RSSI_HIST) {
     memmove(d->rssi_hist, d->rssi_hist + 1, sizeof(gint16) * (RSSI_HIST - 1));
     d->hist_len--;
   }
-  d->rssi_hist[d->hist_len++] = g_variant_get_int16(v);
+  d->rssi_hist[d->hist_len++] = dbm;
+}
+
+static void record_rssi(BtDevice *d, GVariant *v) {
+  if (v && g_variant_is_of_type(v, G_VARIANT_TYPE_INT16))
+    push_rssi(d, g_variant_get_int16(v));
 }
 
 static BtAdapter *find_adapter(const char *path) {
@@ -252,6 +257,11 @@ GVariant *bz_prop(GDBusProxy *p, const char *prop) {
   return p ? g_dbus_proxy_get_cached_property(p, prop) : NULL;
 }
 
+static gboolean bz_prop_present(GDBusProxy *p, const char *prop) {
+  g_autoptr(GVariant) v = bz_prop(p, prop);
+  return v != NULL;
+}
+
 char *bz_str(GDBusProxy *p, const char *prop) {
   g_autoptr(GVariant) v = bz_prop(p, prop);
   if (v && (g_variant_is_of_type(v, G_VARIANT_TYPE_STRING) ||
@@ -294,14 +304,48 @@ char *bz_name(BtDevice *d) {
   return s ? s : g_strdup(d->address);
 }
 
+char *bz_label(BtDevice *d) {
+  char *name = bz_name(d);
+  g_autoptr(GPtrArray) list = bz_devices();
+  for (guint i = 0; i < list->len; i++) {
+    BtDevice *o = list->pdata[i];
+    g_autofree char *other = o == d ? NULL : bz_name(o);
+    if (other && g_str_equal(other, name)) {
+      char *label = g_strdup_printf("%s ·%s", name, d->address + 12);
+      g_free(name);
+      return label;
+    }
+  }
+  return name;
+}
+
 gboolean bz_has_name(BtDevice *d) {
   g_autoptr(GVariant) v = bz_prop(d->dev, "Name");
   return v != NULL;
 }
 
+/* Some HID devices (e.g. PlayStation controllers) report their battery only
+ * to the kernel: /sys/class/power_supply/<driver prefix>-<address>[-battery] */
+static int kernel_battery(BtDevice *d) {
+  g_autofree char *mac = g_ascii_strdown(d->address, -1);
+  g_autoptr(GDir) dir = g_dir_open("/sys/class/power_supply", 0, NULL);
+  const char *e;
+  while (dir && (e = g_dir_read_name(dir))) {
+    if (!strstr(e, mac))
+      continue;
+    g_autofree char *path = g_build_filename("/sys/class/power_supply", e, "capacity", NULL);
+    g_autofree char *text = NULL;
+    if (g_file_get_contents(path, &text, NULL, NULL))
+      return CLAMP(atoi(text), 0, 100);
+  }
+  return -1;
+}
+
 int bz_battery(BtDevice *d) {
   gint64 v;
-  return bz_int(d->battery, "Percentage", &v) ? (int)v : -1;
+  if (bz_int(d->battery, "Percentage", &v))
+    return (int)v;
+  return bz_bool(d->dev, "Connected") ? kernel_battery(d) : -1;
 }
 
 gboolean bz_has_uuid(BtDevice *d, const char *short_uuid) {
@@ -311,6 +355,44 @@ gboolean bz_has_uuid(BtDevice *d, const char *short_uuid) {
     if (g_ascii_strcasecmp(*u, full) == 0)
       return TRUE;
   return FALSE;
+}
+
+/* BR/EDR Read RSSI is relative to the golden receive range, whose lower
+ * limit is at most -56 dBm; map it to a rough absolute value. */
+int bz_link_dbm(BtDevice *d) {
+  if (d->link_le)
+    return d->link_rssi;
+  return d->link_rssi < 0 ? -56 + d->link_rssi : d->link_rssi > 0 ? -36 + d->link_rssi : -46;
+}
+
+gboolean bz_rssi(BtDevice *d, int *dbm) {
+  gint64 v;
+  if (bz_int(d->dev, "RSSI", &v)) {
+    *dbm = (int)v;
+    return TRUE;
+  }
+  if (d->link_valid && bz_bool(d->dev, "Connected")) {
+    *dbm = bz_link_dbm(d);
+    return TRUE;
+  }
+  return FALSE;
+}
+
+void bz_poll_link(void) {
+  BtAdapter *a = bz_adapter();
+  if (!a)
+    return;
+  const char *base = strrchr(a->path, '/');
+  int dev_id = base && g_str_has_prefix(base, "/hci") ? atoi(base + 4) : 0;
+  g_autoptr(GPtrArray) list = bz_devices();
+  for (guint i = 0; i < list->len; i++) {
+    BtDevice *d = list->pdata[i];
+    d->link_valid = bz_bool(d->dev, "Connected") &&
+                    hci_read_rssi(dev_id, d->address, &d->link_rssi, &d->link_le);
+    if (d->link_valid && !bz_prop_present(d->dev, "RSSI"))
+      push_rssi(d, bz_link_dbm(d));
+  }
+  app_dirty();
 }
 
 void bz_set_busy(BtDevice *d, const char *label) {

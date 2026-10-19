@@ -83,8 +83,14 @@ Settings (`o`) are saved to `~/.config/bluetooth-manager/config.ini`:
 
 Favorites are stored in the same file under `[devices]`.
 
+Events shown in the log pane are also written to `~/.local/state/bluetooth-manager/events.log` (rotated to `events.log.1` above 1 MiB).
+
 ## Notes
 
 - While running, the app registers itself as the default BlueZ pairing agent until it quits.
+- Devices sharing a name (e.g. two "Wireless Controller"s) are shown with the end of their address, like `Wireless Controller ·BB:0B`.
+- Gamepads, keyboards and mice only count as connected once the kernel has registered them as input devices (`/sys/bus/hid`), not just when the radio link is up. After pairing they are connected right away, because the link drops within about 2 s otherwise and controllers such as the DualShock 4 then discard the new pairing.
+- Renaming (`n`) sets the Bluetooth alias, which shows up in this app and in the Bluetooth settings. Other places such as Settings → Power use the kernel's device name, which is taken from the device's own name and can't be changed from here.
+- Battery levels come from BlueZ, or, for devices that report only to the kernel (e.g. PlayStation controllers), from `/sys/class/power_supply`.
 - RSSI is only reported while scanning, so connected devices show no signal unless a scan is running.
 - A single `Esc` press is only processed together with the next key (a notcurses 3.0.7 limitation); use `q` or `←` to close menus instantly.

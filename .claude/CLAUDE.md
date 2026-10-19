@@ -22,6 +22,7 @@ cmake -B build && cmake --build build
 - `agent.c` Agent1 · `smart.c` automation (pair→trust→connect, retries, re-pair, auto-reconnect, audio)
 - `audio.c` pactl (LC_ALL=C) · `ui.c` notcurses rendering + modals · `main.c` keys, menus, agent prompts
 - Config: `~/.config/bluetooth-manager/config.ini`
+- Event log: `~/.local/state/bluetooth-manager/events.log` (check here when debugging user sessions)
 
 ## Notes
 - notcurses 3.0.7: lone Esc is never delivered; it arrives as Alt+next key (split in `main.c`).

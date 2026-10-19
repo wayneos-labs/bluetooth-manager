@@ -5,7 +5,7 @@
 #define BZ_ADAPTER "org.bluez.Adapter1"
 #define BZ_BATTERY "org.bluez.Battery1"
 
-#define RSSI_HIST 24
+#define RSSI_HIST 48
 
 typedef struct {
   char *path;
@@ -16,6 +16,9 @@ typedef struct {
   gint16 rssi_hist[RSSI_HIST];
   int hist_len;
   char *busy;             /* label of running operation or NULL */
+  int link_rssi;          /* HCI Read RSSI of the live connection */
+  gboolean link_valid;
+  gboolean link_le;       /* LE: dBm; BR/EDR: dB relative to golden range */
   gboolean user_disconnect;
 } BtDevice;
 
@@ -46,8 +49,12 @@ gboolean bz_int(GDBusProxy *p, const char *prop, gint64 *out);
 GVariant *bz_prop(GDBusProxy *p, const char *prop);
 
 char *bz_name(BtDevice *d);       /* alias, name or address */
+char *bz_label(BtDevice *d);      /* name, plus address tail if another device shares it */
 gboolean bz_has_name(BtDevice *d);
 int bz_battery(BtDevice *d);      /* -1 if unknown */
+gboolean bz_rssi(BtDevice *d, int *dbm); /* scan RSSI, else estimate from the live link */
+int bz_link_dbm(BtDevice *d);
+void bz_poll_link(void);          /* refresh link RSSI of connected devices */
 gboolean bz_has_uuid(BtDevice *d, const char *short_uuid);
 void bz_set_busy(BtDevice *d, const char *label);
 

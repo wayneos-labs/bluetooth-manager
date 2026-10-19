@@ -33,7 +33,7 @@ static int filter;
 static char *search;
 static const char *filter_names[] = {"all", "paired", "nearby", "connected", "favorites"};
 
-static const char *spin[] = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
+static const char *spin[] = {"⠦", "⠖", "⠲", "⠴"};
 
 typedef enum { M_MENU, M_PROMPT, M_INFO } ModalKind;
 
@@ -55,7 +55,7 @@ static GPtrArray *modals;
 /* ---------- drawing primitives ---------- */
 
 static const char *spinner(void) {
-  return spin[(g_get_monotonic_time() / 90000) % G_N_ELEMENTS(spin)];
+  return spin[(g_get_monotonic_time() / 150000) % G_N_ELEMENTS(spin)];
 }
 
 static int char_w(gunichar c) {
@@ -138,11 +138,27 @@ static uint32_t rssi_color(int rssi) {
 }
 
 static int signal_bars(int y, int x, gboolean have, int rssi) {
-  static const char *bars[] = {"▂", "▄", "▆", "█"};
   int level = !have ? 0 : rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : 1;
   for (int i = 0; i < 4; i++)
-    put(y, x + i, 1, i < level ? rssi_color(rssi) : C_BORDER, bars[i]);
+    put(y, x + i, 1, i < level ? rssi_color(rssi) : C_BORDER, "━");
   return 4;
+}
+
+/* Braille sparkline: two samples per cell, 4 dot rows each. */
+static void sparkline(int y, int x, int maxw, const gint16 *v, int len) {
+  static const unsigned left[] = {0x40, 0x44, 0x46, 0x47};
+  static const unsigned right[] = {0x80, 0xa0, 0xb0, 0xb8};
+  int n = MIN(len, maxw * 2);
+  const gint16 *s = v + len - n;
+  for (int i = 0; i < n; i += 2) {
+    int a = s[i], b = i + 1 < n ? s[i + 1] : -200;
+    unsigned bits = left[CLAMP((a + 100) * 4 / 50, 0, 3)];
+    if (i + 1 < n)
+      bits |= right[CLAMP((b + 100) * 4 / 50, 0, 3)];
+    char buf[8];
+    buf[g_unichar_to_utf8(0x2800 + bits, buf)] = 0;
+    put(y, x + i / 2, 1, rssi_color(MAX(a, b)), buf);
+  }
 }
 
 static uint32_t batt_color(int pct) {
@@ -152,7 +168,11 @@ static uint32_t batt_color(int pct) {
 /* ---------- device list ---------- */
 
 static gboolean has_rssi(BtDevice *d, gint64 *rssi) {
-  return bz_int(d->dev, "RSSI", rssi);
+  int v;
+  if (!bz_rssi(d, &v))
+    return FALSE;
+  *rssi = v;
+  return TRUE;
 }
 
 static int rank(BtDevice *d) {
@@ -272,7 +292,7 @@ static void draw_device_row(int y, int x, int w, BtDevice *d, gboolean selected)
   gint64 rssi = 0;
   gboolean have_rssi = has_rssi(d, &rssi);
   g_autofree char *icon = bz_str(d->dev, "Icon");
-  g_autofree char *name = bz_name(d);
+  g_autofree char *name = bz_label(d);
 
   if (selected)
     put(y, x, 1, C_BLUE, "▌");
@@ -462,26 +482,24 @@ static void draw_details(int y, int x, int h, int w) {
   section(&c, "Signal");
   if (row_ok(&c)) {
     int vx = label(&c, "RSSI");
+    g_autoptr(GVariant) scan = bz_prop(d->dev, "RSSI");
     if (have_rssi) {
-      int n = putf(c.y, vx, c.w - 14, rssi_color(rssi), "%lld dBm  ", (long long)rssi);
+      gboolean est = !scan && !d->link_le; /* BR/EDR link value is relative */
+      int n = putf(c.y, vx, c.w - 14, rssi_color(rssi), "%s%lld dBm  ", est ? "≈ " : "", (long long)rssi);
       signal_bars(c.y, vx + n, TRUE, rssi);
       const char *q = rssi >= -55 ? "excellent" : rssi >= -67 ? "good" : rssi >= -78 ? "fair" : "weak";
-      put(c.y, vx + n + 5, c.w - 14 - n - 5, C_SUB, q);
+      g_autofree char *note = scan ? g_strdup(q)
+          : est ? g_strdup_printf("%s · live link, %+d dB vs. golden range", q, d->link_rssi)
+                : g_strdup_printf("%s · live link", q);
+      put(c.y, vx + n + 5, c.w - 14 - n - 5, C_SUB, note);
     } else {
-      put(c.y, vx, c.w - 14, C_DIM, conn ? "n/a while connected (scan to measure)" : "not in range / not scanning");
+      put(c.y, vx, c.w - 14, C_DIM, conn ? "measuring…" : "not in range / not scanning");
     }
     c.y++;
   }
   if (d->hist_len > 1 && row_ok(&c)) {
-    static const char *spark[] = {"▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"};
     int vx = label(&c, "History");
-    int n = MIN(d->hist_len, c.w - 14);
-    for (int i = 0; i < n; i++) {
-      int r = d->rssi_hist[d->hist_len - n + i];
-      int lvl = CLAMP((r + 100) * 8 / 60, 0, 7);
-      put(c.y, vx + i, 1, rssi_color(r), spark[lvl]);
-    }
-    c.y++;
+    sparkline(c.y++, vx, c.w - 14, d->rssi_hist, d->hist_len);
   }
   if (have_tx) {
     g_autofree char *t = g_strdup_printf("%lld dBm", (long long)txp);
@@ -493,7 +511,7 @@ static void draw_details(int y, int x, int h, int w) {
   if (pct >= 0 && row_ok(&c)) {
     int vx = label(&c, "Battery");
     for (int i = 0; i < 10; i++)
-      put(c.y, vx + i, 1, i < (pct + 5) / 10 ? batt_color(pct) : C_BORDER, i < (pct + 5) / 10 ? "█" : "░");
+      put(c.y, vx + i, 1, i < (pct + 5) / 10 ? batt_color(pct) : C_BORDER, "━");
     putf(c.y++, vx + 11, 6, batt_color(pct), "%d%%", pct);
   }
 

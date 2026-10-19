@@ -5,7 +5,7 @@
 #include "ui.h"
 #include <string.h>
 
-typedef enum { ST_START, ST_WAIT_SEEN, ST_PAIR, ST_TRUST, ST_CONNECT } Stage;
+typedef enum { ST_START, ST_WAIT_SEEN, ST_PAIR, ST_TRUST, ST_WAIT_HID, ST_CONNECT } Stage;
 typedef enum { OP_FULL, OP_PAIR, OP_CONNECT } OpKind;
 
 typedef struct {
@@ -17,6 +17,9 @@ typedef struct {
   gboolean waited;      /* already waited for the device to show up */
   gboolean repaired;    /* re-pair attempted once */
   gboolean skip_trust;
+  gboolean connect_ok;  /* Connect() succeeded in this operation */
+  gboolean hid_waited;  /* waited for the kernel to register the input device */
+  int hid_ticks;
   gboolean quiet;       /* automatic operation, less log noise */
   guint timer;
 } Op;
@@ -37,7 +40,7 @@ static void step(Op *op);
 
 static char *addr_name(const char *addr) {
   BtDevice *d = bz_find(addr);
-  return d ? bz_name(d) : g_strdup(addr);
+  return d ? bz_label(d) : g_strdup(addr);
 }
 
 static void op_free(Op *op) {
@@ -233,7 +236,7 @@ static gboolean audio_tick(gpointer data) {
 
   AudioInfo *info = audio_query(j->addr);
   gboolean again = FALSE;
-  g_autofree char *name = bz_name(d);
+  g_autofree char *name = bz_label(d);
 
   if (!info->card) {
     again = ++j->tries < 15;
@@ -275,7 +278,7 @@ static void audio_setup(const char *addr) {
 static Op *op_new(BtDevice *d, OpKind kind, gboolean quiet) {
   Op *op = g_new0(Op, 1);
   op->addr = g_strdup(d->address);
-  op->name = bz_name(d);
+  op->name = bz_label(d);
   op->kind = kind;
   op->quiet = quiet;
   g_hash_table_insert(ops, op->addr, op);
@@ -412,13 +415,59 @@ static void trust_done(const char *addr, GError *e, gpointer ud) {
   step(op);
 }
 
+static gboolean is_input(BtDevice *d) {
+  g_autofree char *icon = bz_str(d->dev, "Icon");
+  return bz_has_uuid(d, "1124") || bz_has_uuid(d, "1812") || (icon && g_str_has_prefix(icon, "input-"));
+}
+
+/* BlueZ "Connected" only means the radio link is up. An input device really
+ * works once the kernel has registered it as a Bluetooth HID device. */
+static gboolean hid_ready(const char *addr) {
+  g_autofree char *want = g_strconcat("HID_UNIQ=", addr, NULL);
+  g_autoptr(GDir) dir = g_dir_open("/sys/bus/hid/devices", 0, NULL);
+  const char *e;
+  while (dir && (e = g_dir_read_name(dir))) {
+    if (!g_str_has_prefix(e, "0005:")) /* bus 0005 = Bluetooth */
+      continue;
+    g_autofree char *path = g_build_filename("/sys/bus/hid/devices", e, "uevent", NULL);
+    g_autofree char *text = NULL;
+    if (!g_file_get_contents(path, &text, NULL, NULL))
+      continue;
+    g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
+    for (char **l = lines; *l; l++)
+      if (g_ascii_strcasecmp(*l, want) == 0)
+        return TRUE;
+  }
+  return FALSE;
+}
+
+static gboolean hid_poll(gpointer data) {
+  Op *op = data;
+  if (hid_ready(op->addr)) {
+    op->timer = 0;
+    op_finish(op, TRUE, "connected · input ready");
+    return G_SOURCE_REMOVE;
+  }
+  if (++op->hid_ticks < 40) /* 40 × 500 ms */
+    return G_SOURCE_CONTINUE;
+  op->timer = 0;
+  step(op);
+  return G_SOURCE_REMOVE;
+}
+
 static void connect_done(const char *addr, GError *e, gpointer ud) {
   (void)ud;
   Op *op = g_hash_table_lookup(ops, addr);
   if (!op)
     return;
   if (!e || bz_err_is(e, "AlreadyConnected")) {
-    op_finish(op, TRUE, "connected");
+    BtDevice *d = bz_find(addr);
+    op->tries = 0;
+    op->connect_ok = TRUE;
+    if (d && is_input(d))
+      step(op); /* wait for the input channel */
+    else
+      op_finish(op, TRUE, "connected");
     return;
   }
   if (bz_err_is(e, "InProgress") && op->tries++ < 4) {
@@ -496,7 +545,33 @@ static void step(Op *op) {
     op_finish(op, TRUE, NULL);
     return;
   }
-  if (!bz_bool(d->dev, "Connected")) {
+  gboolean connected = bz_bool(d->dev, "Connected");
+  gboolean input = is_input(d);
+  if (input && hid_ready(d->address)) {
+    op_finish(op, TRUE, "connected · input ready");
+    return;
+  }
+  /* "Connected" only means the radio link is up; for input devices wait
+   * until the kernel has registered them after our Connect succeeded. */
+  if (input && op->connect_ok) {
+    if (!op->hid_waited) {
+      op->hid_waited = TRUE;
+      op->st = ST_WAIT_HID;
+      op->hid_ticks = 0;
+      bz_set_busy(d, "Waiting for input");
+      app_log(LOG_INFO, "%s: waiting up to 20 s for the input channel…", op->name);
+      if (op->timer)
+        g_source_remove(op->timer);
+      op->timer = g_timeout_add(500, hid_poll, op);
+      return;
+    }
+    op_finish(op, FALSE, "input channel never opened — re-pair (R) with the device in pairing mode");
+    return;
+  }
+  /* Connect right away, even if the link is already up: after pairing the
+   * kernel drops the idle link within ~2 s, and devices like the DualShock 4
+   * only keep the new key once the host has opened their HID channels. */
+  if (!connected || input) {
     pause_scan();
     op->st = ST_CONNECT;
     bz_set_busy(d, "Connecting");
@@ -510,7 +585,7 @@ static void step(Op *op) {
 
 static void start(BtDevice *d, OpKind kind) {
   if (g_hash_table_contains(ops, d->address)) {
-    g_autofree char *name = bz_name(d);
+    g_autofree char *name = bz_label(d);
     app_log(LOG_WARN, "%s is busy (%s)", name, d->busy ? d->busy : "…");
     return;
   }
@@ -522,7 +597,7 @@ static void start(BtDevice *d, OpKind kind) {
 static void auto_connect(BtDevice *d) {
   Recon *r = recon_get(d->address);
   r->last = g_get_monotonic_time();
-  g_autofree char *name = bz_name(d);
+  g_autofree char *name = bz_label(d);
   app_log(LOG_INFO, "Auto-reconnecting %s…", name);
   step(op_new(d, OP_CONNECT, TRUE));
 }
@@ -542,7 +617,7 @@ void smart_repair(BtDevice *d) {
 }
 
 void smart_disconnect(BtDevice *d) {
-  g_autofree char *name = bz_name(d);
+  g_autofree char *name = bz_label(d);
   d->user_disconnect = TRUE;
   recon_reset(d->address);
   app_log(LOG_INFO, "Disconnecting %s…", name);
@@ -550,7 +625,7 @@ void smart_disconnect(BtDevice *d) {
 }
 
 void smart_remove(BtDevice *d) {
-  g_autofree char *name = bz_name(d);
+  g_autofree char *name = bz_label(d);
   d->user_disconnect = TRUE;
   recon_reset(d->address);
   app_log(LOG_INFO, "Removing %s…", name);
@@ -565,6 +640,10 @@ void smart_toggle_trust(BtDevice *d) {
 void smart_toggle_block(BtDevice *d) {
   bz_set(d->path, BZ_DEVICE, "Blocked", g_variant_new_boolean(!bz_bool(d->dev, "Blocked")),
          d->address, simple_done, "Block toggle for");
+}
+
+gboolean smart_is_busy(const char *addr) {
+  return g_hash_table_contains(ops, addr);
 }
 
 gboolean smart_is_pairing(const char *addr) {
@@ -639,7 +718,7 @@ void smart_event(BtDevice *d, const char *prop, GVariant *val) {
   if (!val)
     return;
 
-  g_autofree char *name = bz_name(d);
+  g_autofree char *name = bz_label(d);
   if (g_str_equal(prop, "Paired")) {
     if (g_variant_get_boolean(val)) {
       ui_close_tag("agent");
@@ -656,7 +735,9 @@ void smart_event(BtDevice *d, const char *prop, GVariant *val) {
   } else if (g_str_equal(prop, "Connected")) {
     audio_invalidate(d->address);
     if (g_variant_get_boolean(val)) {
-      if (!op)
+      if (op)
+        app_log(LOG_INFO, "%s: link up", name);
+      else
         app_log(LOG_OK, "%s connected", name);
       d->user_disconnect = FALSE;
       recon_reset(d->address);

@@ -7,13 +7,33 @@
 #include "smart.h"
 #include "ui.h"
 #include <glib-unix.h>
+#include <glib/gstdio.h>
 #include <stdio.h>
+#include <unistd.h>
 
 #define MAX_LOG 300
 
 static GMainLoop *loop;
 static GQueue logs = G_QUEUE_INIT;
 static gboolean dirty = TRUE;
+static FILE *log_file;
+
+/* events.log next to other user state; rotated once it exceeds 1 MiB */
+static void log_open(void) {
+  g_autofree char *dir = g_build_filename(g_get_user_state_dir(), "bluetooth-manager", NULL);
+  g_autofree char *path = g_build_filename(dir, "events.log", NULL);
+  g_autofree char *old = g_strconcat(path, ".1", NULL);
+  GStatBuf st;
+  if (g_mkdir_with_parents(dir, 0700) != 0)
+    return;
+  if (g_stat(path, &st) == 0 && st.st_size > (1 << 20))
+    g_rename(path, old);
+  log_file = g_fopen(path, "a");
+  if (log_file) {
+    setvbuf(log_file, NULL, _IOLBF, 0);
+    fprintf(log_file, "---- session start (pid %d) ----\n", (int)getpid());
+  }
+}
 
 /* ---------- app services ---------- */
 
@@ -25,6 +45,12 @@ void app_log(LogLevel level, const char *fmt, ...) {
   e->level = level;
   e->msg = g_strdup_vprintf(fmt, ap);
   va_end(ap);
+  if (log_file) {
+    static const char *names[] = {"INFO", "OK", "WARN", "ERROR"};
+    g_autoptr(GDateTime) t = g_date_time_new_from_unix_local(e->time / G_USEC_PER_SEC);
+    g_autofree char *ts = g_date_time_format(t, "%F %T");
+    fprintf(log_file, "%s %-5s %s\n", ts, names[level], e->msg);
+  }
   g_queue_push_tail(&logs, e);
   while (logs.length > MAX_LOG) {
     LogEntry *old = g_queue_pop_head(&logs);
@@ -97,7 +123,7 @@ static void service_menu(BtDevice *d);
 
 static void toggle_fav(BtDevice *d) {
   config_toggle_fav(d->address);
-  g_autofree char *name = bz_name(d);
+  g_autofree char *name = bz_label(d);
   gboolean fav = config_is_fav(d->address);
   app_log(LOG_INFO, "%s %s favorites%s", name, fav ? "added to" : "removed from",
           fav ? " (auto-reconnect enabled)" : "");
@@ -105,7 +131,7 @@ static void toggle_fav(BtDevice *d) {
 
 static void use_as_output(BtDevice *d) {
   g_autoptr(GError) err = NULL;
-  g_autofree char *name = bz_name(d);
+  g_autofree char *name = bz_label(d);
   if (audio_make_default(d->address, &err))
     app_log(LOG_OK, "Audio output → %s", name);
   else
@@ -114,7 +140,7 @@ static void use_as_output(BtDevice *d) {
 
 static void toggle_profile(BtDevice *d) {
   g_autoptr(GError) err = NULL;
-  g_autofree char *name = bz_name(d);
+  g_autofree char *name = bz_label(d);
   g_autofree char *p = audio_toggle_profile(d->address, &err);
   if (p)
     app_log(LOG_OK, "%s: profile → %s", name, p);
@@ -171,7 +197,7 @@ static void device_menu(BtDevice *d) {
   if (paired)
     ctx_add(c, l, A_REPAIR, NULL, "Re-pair  (fix broken pairing)");
   ctx_add(c, l, A_REMOVE, NULL, "Remove device");
-  g_autofree char *name = bz_name(d);
+  g_autofree char *name = bz_label(d);
   ctx_show(c, l, name, NULL, 0, device_menu_cb);
 }
 
@@ -182,7 +208,7 @@ static void remove_cb(int idx, gpointer ud) {
 }
 
 static void confirm_remove(BtDevice *d) {
-  g_autofree char *name = bz_name(d);
+  g_autofree char *name = bz_label(d);
   g_autofree char *text = g_strdup_printf("%s will be unpaired and forgotten.", name);
   char *items[] = {"Remove", "Cancel", NULL};
   ui_menu("Remove device?", text, items, 1, NULL, remove_cb, g_strdup(d->address), g_free);
@@ -399,6 +425,9 @@ static void show_help(void) {
 
 static void agent_menu_cb(int idx, gpointer ud) {
   AgentReq *req = ud;
+  static const char *answers[] = {"allowed once", "allowed + trusted", "rejected"};
+  app_log(idx >= 0 && idx < 2 ? LOG_OK : LOG_WARN, "Agent: service %s by user",
+          answers[idx >= 0 && idx < 2 ? idx : 2]);
   if (idx == 0 || idx == 1) {
     if (idx == 1) {
       BtDevice *d = dev_by_path(req->device);
@@ -413,6 +442,7 @@ static void agent_menu_cb(int idx, gpointer ud) {
 
 static void agent_reject_cb(int idx, gpointer ud) {
   AgentReq *req = ud;
+  app_log(idx == 0 ? LOG_OK : LOG_WARN, "Agent: request %s by user", idx == 0 ? "accepted" : "rejected");
   if (idx == 0)
     agent_reply_ok(req);
   else
@@ -435,9 +465,14 @@ static void agent_passkey_cb(const char *text, gpointer ud) {
 
 static void agent_handler(AgentReq *req) {
   BtDevice *d = dev_by_path(req->device);
-  g_autofree char *name = d ? bz_name(d) : g_strdup(req->device ? req->device : "device");
+  g_autofree char *name = d ? bz_label(d) : g_strdup(req->device ? req->device : "device");
   gboolean ours = d && smart_is_pairing(d->address);
   g_autofree char *text = NULL;
+  static const char *kinds[] = {"PIN request", "passkey request", "passkey confirmation", "pairing authorization",
+                                "service authorization", "display PIN", "display passkey", "cancel/release"};
+  const char *svc = req->uuid ? info_uuid_name(req->uuid) : NULL;
+  app_log(LOG_INFO, "Agent: %s from %s%s%s", kinds[req->kind], name, req->uuid ? " · " : "",
+          req->uuid ? (svc ? svc : req->uuid) : "");
 
   switch (req->kind) {
   case AG_CANCEL:
@@ -468,23 +503,27 @@ static void agent_handler(AgentReq *req) {
     return;
   case AG_AUTHORIZE:
     if (ours && cfg.auto_accept) {
+      app_log(LOG_OK, "Agent: pairing auto-accepted (own pairing)");
       agent_reply_ok(req);
       return;
     }
     text = g_strdup_printf("%s wants to pair with this computer.", name);
     ui_menu("Pairing request", text, (char *[]){"Allow", "Reject", NULL}, 0, "agent", agent_reject_cb, req, NULL);
     return;
-  case AG_SERVICE: {
-    if (d && bz_bool(d->dev, "Trusted")) {
+  case AG_SERVICE:
+    /* Input devices open their HID channel within milliseconds of pairing,
+     * before trust is set, and give up if nobody answers. Accept it while
+     * our own pair/connect operation for this device is running. */
+    if (d && (bz_bool(d->dev, "Trusted") || (cfg.auto_accept && smart_is_busy(d->address)))) {
+      app_log(LOG_OK, "Agent: %s auto-accepted (%s)", svc ? svc : req->uuid,
+              bz_bool(d->dev, "Trusted") ? "trusted" : "own pairing in progress");
       agent_reply_ok(req);
       return;
     }
-    const char *svc = info_uuid_name(req->uuid);
     text = g_strdup_printf("%s wants to use: %s", name, svc ? svc : req->uuid);
     ui_menu("Service authorization", text, (char *[]){"Allow once", "Allow & trust device", "Reject", NULL}, 0,
             "agent", agent_menu_cb, req, NULL);
     return;
-  }
   case AG_PIN:
     text = g_strdup_printf("PIN code for %s\n(old devices often use 0000 or 1234):", name);
     ui_prompt("Pairing PIN", text, "0000", FALSE, "agent", agent_pin_cb, req, NULL);
@@ -593,6 +632,12 @@ static gboolean on_tick(gpointer ud) {
   return G_SOURCE_CONTINUE;
 }
 
+static gboolean on_link_poll(gpointer ud) {
+  (void)ud;
+  bz_poll_link();
+  return G_SOURCE_CONTINUE;
+}
+
 static gboolean on_signal(gpointer ud) {
   (void)ud;
   app_quit();
@@ -606,6 +651,7 @@ int main(int argc, char **argv) {
     return g_str_equal(argv[1], "-h") || g_str_equal(argv[1], "--help") ? 0 : 2;
   }
 
+  log_open();
   config_load();
   smart_init();
   g_autoptr(GError) err = NULL;
@@ -632,6 +678,7 @@ int main(int argc, char **argv) {
   loop = g_main_loop_new(NULL, FALSE);
   g_unix_fd_add(ui_input_fd(), G_IO_IN, on_input, NULL);
   g_timeout_add(100, on_tick, NULL);
+  g_timeout_add_seconds(2, on_link_poll, NULL);
   g_unix_signal_add(SIGTERM, on_signal, NULL);
   g_unix_signal_add(SIGHUP, on_signal, NULL);
   ui_render();
@@ -640,5 +687,7 @@ int main(int argc, char **argv) {
   agent_unregister();
   ui_stop();
   g_main_loop_unref(loop);
+  if (log_file)
+    fclose(log_file);
   return 0;
 }

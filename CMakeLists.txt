@@ -18,7 +18,8 @@ add_executable(bluetooth-manager
   src/smart.c
   src/ui.c
   src/config.c
-  src/info.c)
+  src/info.c
+  src/hci.c)
 target_link_libraries(bluetooth-manager PRIVATE PkgConfig::DEPS)
 target_compile_options(bluetooth-manager PRIVATE -Wall -Wextra)
 
