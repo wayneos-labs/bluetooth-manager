@@ -149,16 +149,13 @@ static int putf(int y, int x, int maxw, uint32_t fg, const char *fmt, ...) {
 }
 
 /* text that sends `key` when clicked; highlighted while hovered */
-static int put_link(int y, int x, int maxw, uint32_t fg, uint32_t back, const char *s, uint32_t key,
-                    gboolean underline) {
+static int put_link(int y, int x, int maxw, uint32_t fg, uint32_t back, const char *s, uint32_t key) {
   int w = MIN(text_w(s), maxw);
   gboolean hov = hovered(y, x, 1, w);
   if (w > 0)
     hit_add(y, x, 1, w, HIT_KEY, key);
   bg(hov ? C_SEL : back);
-  ncplane_set_styles(P, hov && underline ? NCSTYLE_UNDERLINE : NCSTYLE_NONE);
   int n = put(y, x, maxw, hov ? C_TEXT : fg, s);
-  ncplane_set_styles(P, NCSTYLE_NONE);
   bg(back);
   return n;
 }
@@ -391,7 +388,7 @@ static void draw_devices(int y, int x, int h, int w) {
   bg(C_BG);
   box(y, x, h, w, C_BORDER, C_BG, NULL, 0);
   bold(TRUE);
-  put_link(y, x + 2, w - 4, C_BLUE, C_BG, title, NCKEY_TAB, TRUE);
+  put_link(y, x + 2, w - 4, C_BLUE, C_BG, title, NCKEY_TAB);
   bold(FALSE);
 
   int inner = h - 3;
@@ -621,15 +618,15 @@ static void draw_header(int cols) {
   g_autofree char *addr = bz_str(a->proxy, "Address");
   g_autofree char *base = g_path_get_basename(a->path);
   g_autofree char *info = g_strdup_printf(" %s · %s · %s ", base, alias ? alias : "?", addr ? addr : "?");
-  x += put_link(0, x, cols - x, C_SUB, C_SURF, info, 'a', FALSE);
+  x += put_link(0, x, cols - x, C_SUB, C_SURF, info, 'a');
 
   gboolean pw = bz_bool(a->proxy, "Powered");
-  x += put_link(0, x + 1, cols - x, pw ? C_GREEN : C_RED, C_SURF, pw ? "● ON" : "○ OFF", 'a', FALSE) + 2;
+  x += put_link(0, x + 1, cols - x, pw ? C_GREEN : C_RED, C_SURF, pw ? "● ON" : "○ OFF", 'a') + 2;
   if (bz_bool(a->proxy, "Discovering")) {
     g_autofree char *s = g_strdup_printf("%s Scanning", spinner());
-    x += put_link(0, x + 1, cols - x, C_TEAL, C_SURF, s, 's', FALSE) + 2;
+    x += put_link(0, x + 1, cols - x, C_TEAL, C_SURF, s, 's') + 2;
   } else if (pw) {
-    x += put_link(0, x + 1, cols - x, C_DIM, C_SURF, "○ Idle", 's', FALSE) + 2;
+    x += put_link(0, x + 1, cols - x, C_DIM, C_SURF, "○ Idle", 's') + 2;
   }
   if (bz_bool(a->proxy, "Pairable"))
     x += put(0, x + 1, cols - x, C_MAUVE, "Pairable") + 2;
