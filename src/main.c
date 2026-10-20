@@ -5,6 +5,7 @@
 #include "config.h"
 #include "info.h"
 #include "smart.h"
+#include "tray.h"
 #include "ui.h"
 #include <glib-unix.h>
 #include <glib/gstdio.h>
@@ -19,7 +20,11 @@ static gboolean dirty = TRUE;
 static FILE *log_file;
 
 /* events.log next to other user state; rotated once it exceeds 1 MiB */
-static void log_open(void) {
+static const char *log_tag = "";
+
+void log_open(const char *mode) {
+  if (g_str_equal(mode, "tray"))
+    log_tag = "tray: ";
   g_autofree char *dir = g_build_filename(g_get_user_state_dir(), "bluetooth-manager", NULL);
   g_autofree char *path = g_build_filename(dir, "events.log", NULL);
   g_autofree char *old = g_strconcat(path, ".1", NULL);
@@ -31,7 +36,7 @@ static void log_open(void) {
   log_file = g_fopen(path, "a");
   if (log_file) {
     setvbuf(log_file, NULL, _IOLBF, 0);
-    fprintf(log_file, "---- session start (pid %d) ----\n", (int)getpid());
+    fprintf(log_file, "---- session start (pid %d, %s) ----\n", (int)getpid(), mode);
   }
 }
 
@@ -49,7 +54,7 @@ void app_log(LogLevel level, const char *fmt, ...) {
     static const char *names[] = {"INFO", "OK", "WARN", "ERROR"};
     g_autoptr(GDateTime) t = g_date_time_new_from_unix_local(e->time / G_USEC_PER_SEC);
     g_autofree char *ts = g_date_time_format(t, "%F %T");
-    fprintf(log_file, "%s %-5s %s\n", ts, names[level], e->msg);
+    fprintf(log_file, "%s %-5s %s%s\n", ts, names[level], log_tag, e->msg);
   }
   g_queue_push_tail(&logs, e);
   while (logs.length > MAX_LOG) {
@@ -62,7 +67,13 @@ void app_log(LogLevel level, const char *fmt, ...) {
 
 GQueue *app_logs(void) { return &logs; }
 void app_dirty(void) { dirty = TRUE; }
-void app_quit(void) { g_main_loop_quit(loop); }
+void app_quit(void) { g_main_loop_quit(app_main_loop()); }
+
+GMainLoop *app_main_loop(void) {
+  if (!loop)
+    loop = g_main_loop_new(NULL, FALSE);
+  return loop;
+}
 
 static BtDevice *dev_by_path(const char *path) {
   g_autoptr(GPtrArray) all = bz_devices();
@@ -645,13 +656,16 @@ static gboolean on_signal(gpointer ud) {
 }
 
 int main(int argc, char **argv) {
+  if (argc > 1 && g_str_equal(argv[1], "--tray"))
+    return tray_main();
   if (argc > 1) {
-    printf("Usage: %s\n\nInteractive Bluetooth manager for BlueZ. Press ? inside for help.\n"
+    printf("Usage: %s [--tray]\n\nInteractive Bluetooth manager for BlueZ. Press ? inside for help.\n"
+           "  --tray  run in the background with a top-bar indicator\n"
            "Config: ~/.config/bluetooth-manager/config.ini\n", argv[0]);
     return g_str_equal(argv[1], "-h") || g_str_equal(argv[1], "--help") ? 0 : 2;
   }
 
-  log_open();
+  log_open("tui");
   config_load();
   smart_init();
   g_autoptr(GError) err = NULL;
@@ -663,6 +677,9 @@ int main(int argc, char **argv) {
   g_autoptr(GError) agent_err = NULL;
   gboolean agent_ok = agent_register(bz_conn(), agent_handler, &agent_err);
 
+  /* OSC 0: terminal window title */
+  fputs("\033]0;" APP_WINDOW_TITLE "\007", stdout);
+  fflush(stdout);
   if (!ui_init()) {
     fprintf(stderr, "Failed to initialize the terminal (notcurses)\n");
     agent_unregister();
@@ -673,9 +690,12 @@ int main(int argc, char **argv) {
     app_log(LOG_INFO, "Pairing agent registered as default");
   else
     app_log(LOG_WARN, "Pairing agent unavailable: %s", agent_err->message);
-  smart_startup();
+  smart_startup(cfg.scan_on_start);
+  /* tells a running tray to pause its automation while we are open */
+  guint ui_name = g_bus_own_name(G_BUS_TYPE_SESSION, APP_UI_NAME, G_BUS_NAME_OWNER_FLAGS_NONE,
+                                 NULL, NULL, NULL, NULL, NULL);
 
-  loop = g_main_loop_new(NULL, FALSE);
+  app_main_loop();
   g_unix_fd_add(ui_input_fd(), G_IO_IN, on_input, NULL);
   g_timeout_add(100, on_tick, NULL);
   g_timeout_add_seconds(2, on_link_poll, NULL);
@@ -684,6 +704,7 @@ int main(int argc, char **argv) {
   ui_render();
   g_main_loop_run(loop);
 
+  g_bus_unown_name(ui_name);
   agent_unregister();
   ui_stop();
   g_main_loop_unref(loop);

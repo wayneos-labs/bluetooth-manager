@@ -5,7 +5,8 @@
  * re-pairing, auto-reconnect of favorites and audio sink/profile switching. */
 
 void smart_init(void);
-void smart_startup(void);
+void smart_startup(gboolean scan);
+void smart_set_paused(gboolean paused); /* stop automatic reactions (another UI is in charge) */
 void smart_event(BtDevice *d, const char *prop, GVariant *val);
 
 void smart_connect(BtDevice *d);       /* pair (if needed) + trust + connect */

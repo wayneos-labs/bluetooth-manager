@@ -19,8 +19,23 @@ add_executable(bluetooth-manager
   src/ui.c
   src/config.c
   src/info.c
-  src/hci.c)
+  src/hci.c
+  src/tray.c)
 target_link_libraries(bluetooth-manager PRIVATE PkgConfig::DEPS)
 target_compile_options(bluetooth-manager PRIVATE -Wall -Wextra)
 
+include(GNUInstallDirs)
 install(TARGETS bluetooth-manager)
+
+install(DIRECTORY data/icons/ DESTINATION ${CMAKE_INSTALL_DATADIR}/icons)
+install(DIRECTORY gnome-shell-extension/
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/gnome-shell/extensions/bluetooth-manager@wayneos-labs.github.io)
+
+# App-drawer entry; Exec gets the install-time prefix (works with --prefix)
+install(CODE "
+  file(READ \"${CMAKE_CURRENT_SOURCE_DIR}/data/bluetooth-manager.desktop.in\" desktop)
+  string(REPLACE \"@BINDIR@\" \"\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}\" desktop \"\${desktop}\")
+  set(dest \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_DATADIR}/applications\")
+  message(STATUS \"Installing: \${dest}/bluetooth-manager.desktop\")
+  file(WRITE \"\${dest}/bluetooth-manager.desktop\" \"\${desktop}\")
+")

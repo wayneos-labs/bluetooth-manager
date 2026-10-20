@@ -9,7 +9,13 @@ typedef struct {
   char *msg;
 } LogEntry;
 
+#define APP_TRAY_NAME "io.github.bluetooth_manager.Tray"
+#define APP_UI_NAME   "io.github.bluetooth_manager.UI"
+#define APP_WINDOW_TITLE "Bluetooth Manager"  /* the shell extension finds the window by it */
+
+void log_open(const char *mode);  /* "tui" or "tray"; tray lines are tagged */
 void app_log(LogLevel level, const char *fmt, ...) G_GNUC_PRINTF(2, 3);
 GQueue *app_logs(void);
 void app_dirty(void);
 void app_quit(void);
+GMainLoop *app_main_loop(void);

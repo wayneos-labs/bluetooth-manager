@@ -35,6 +35,8 @@ static GHashTable *recon;     /* addr -> Recon */
 static GHashTable *low_batt;  /* addr set, warned once */
 static gboolean scan_wanted;
 static gboolean started;
+static gboolean start_scan;
+static gboolean paused;
 
 static void step(Op *op);
 
@@ -150,8 +152,12 @@ void smart_power(gboolean on) {
 
 /* ---------- auto reconnect ---------- */
 
+void smart_set_paused(gboolean p) {
+  paused = p;
+}
+
 static gboolean can_auto(BtDevice *d) {
-  return cfg.auto_reconnect && config_is_fav(d->address) && !d->user_disconnect &&
+  return !paused && cfg.auto_reconnect && config_is_fav(d->address) && !d->user_disconnect &&
          bz_bool(d->dev, "Paired") && !bz_bool(d->dev, "Connected") && !bz_bool(d->dev, "Blocked") &&
          !g_hash_table_contains(ops, d->address);
 }
@@ -653,14 +659,15 @@ gboolean smart_is_pairing(const char *addr) {
 
 /* ---------- startup & events ---------- */
 
-void smart_startup(void) {
+void smart_startup(gboolean scan) {
   started = TRUE;
+  start_scan = scan;
   BtAdapter *a = bz_adapter();
   if (!a) {
     app_log(LOG_ERR, "No Bluetooth adapter found — dongle plugged in, bluetooth.service running?");
     return;
   }
-  scan_wanted = cfg.scan_on_start;
+  scan_wanted = scan;
   if (!bz_bool(a->proxy, "Powered")) {
     if (cfg.auto_power) {
       app_log(LOG_INFO, "Adapter is off, powering on…");
@@ -678,9 +685,11 @@ void smart_startup(void) {
 static void on_adapter_event(const char *prop, GVariant *val) {
   if (g_str_equal(prop, "+added")) {
     if (started && bz_adapters()->len == 1)
-      smart_startup();
+      smart_startup(start_scan);
     return;
   }
+  if (paused)
+    return;
   if (!val || !g_str_equal(prop, "Powered"))
     return;
   if (g_variant_get_boolean(val)) {
@@ -707,6 +716,8 @@ void smart_event(BtDevice *d, const char *prop, GVariant *val) {
     op_later(op, 400); /* let properties settle */
     return;
   }
+  if (paused)
+    return;
   if (rssi && !op && can_auto(d)) {
     Recon *r = recon_get(d->address);
     if (!r->timer && g_get_monotonic_time() - r->last > 30 * G_USEC_PER_SEC) {

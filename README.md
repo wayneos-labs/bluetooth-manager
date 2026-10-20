@@ -29,7 +29,8 @@ sudo apt install build-essential cmake pkg-config libglib2.0-dev libnotcurses-co
 cmake -B build
 cmake --build build
 ./build/bluetooth-manager          # run from the build directory
-sudo cmake --install build         # installs to /usr/local/bin
+sudo cmake --install build         # installs to /usr/local (binary + app-drawer entry)
+cmake --install build --prefix ~/.local   # or just for your user, no sudo
 ```
 
 The Bluetooth service must be running: `sudo systemctl enable --now bluetooth`.
@@ -62,6 +63,31 @@ In menus: `↑`/`↓` select, `Enter` or `1`–`9` choose, `q`, `←` or `Backsp
 ### First pairing
 
 Put the device into pairing mode, start scanning with `s`, select it and press `Enter`. If pairing keeps failing, press `R` and also clear the pairing memory on the device itself.
+
+## Top-bar indicator (background mode)
+
+```sh
+bluetooth-manager --tray
+```
+
+or start **Bluetooth Manager** from the app drawer (installed as `share/applications/bluetooth-manager.desktop`). It runs in the background; the top-bar icon comes from the bundled GNOME Shell extension `bluetooth-manager@wayneos-labs.github.io`:
+
+- **Left-click**: opens the terminal UI (gnome-terminal, or `x-terminal-emulator`); if it is open but behind other windows, brings it to the front; if it is already in front, closes it.
+- **Right-click menu**: open the UI, connect/disconnect paired and favorite devices, toggle Bluetooth power and scanning, quit.
+- **Icon**: Bluetooth symbol, grayed out while Bluetooth is off, with three dots while the terminal UI is open.
+- Automation (auto-reconnect, audio switching, auto-trust) keeps running in the background. It pauses while the terminal UI is open so nothing happens twice.
+- Starting it again (e.g. from the app drawer) just opens the terminal UI.
+- While the terminal UI is closed, pairing requests started by a device go to GNOME's own pairing dialog.
+
+The extension is installed with the program. Enable it once and reload GNOME Shell (X11: Alt+F2, `r`, Enter; Wayland: log out and in):
+
+```sh
+gnome-extensions enable bluetooth-manager@wayneos-labs.github.io
+```
+
+The extension finds the terminal window by its title ("Bluetooth Manager"), which the terminal UI sets on start.
+
+The indicator and app icons in `data/icons` are based on `bluetooth-active-symbolic` and `bluetooth-acquiring-symbolic` from the Adwaita icon theme (GNOME Project, CC-BY-SA 3.0).
 
 ## Configuration
 

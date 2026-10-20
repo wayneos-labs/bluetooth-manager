@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Bluetooth Manager
+Comment=Pair, connect and manage Bluetooth devices from the top bar
+Exec=@BINDIR@/bluetooth-manager --tray
+Icon=bluetooth-manager
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=bluetooth;pair;connect;headset;controller;
+StartupNotify=false

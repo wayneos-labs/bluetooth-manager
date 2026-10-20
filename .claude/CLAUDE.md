@@ -15,11 +15,13 @@ Ubuntu 24.04, BlueZ 5.72, PipeWire 1.0.5
 
 ## Build
 cmake -B build && cmake --build build
-./build/bluetooth-manager
+./build/bluetooth-manager            # TUI;  --tray for background indicator
+cmake --install build --prefix ~/.local   # user install incl. .desktop
 
 ## Layout (src/)
 - `bluez.c` D-Bus model (ObjectManager, cached props, async calls)
 - `agent.c` Agent1 · `smart.c` automation (pair→trust→connect, retries, re-pair, auto-reconnect, audio)
+- `tray.c` `--tray` background mode (indicator, pauses automation while TUI owns `…UI` bus name) · D-Bus iface `io.github.bluetooth_manager.Tray` used by `gnome-shell-extension/` (icon, left/right click) · `hci.c` link RSSI
 - `audio.c` pactl (LC_ALL=C) · `ui.c` notcurses rendering + modals · `main.c` keys, menus, agent prompts
 - Config: `~/.config/bluetooth-manager/config.ini`
 - Event log: `~/.local/state/bluetooth-manager/events.log` (check here when debugging user sessions)

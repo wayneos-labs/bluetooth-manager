@@ -1,0 +1,6 @@
+{
+  "uuid": "bluetooth-manager@wayneos-labs.github.io",
+  "name": "Bluetooth Manager",
+  "description": "Top-bar icon for bluetooth-manager: left-click opens, raises or closes the terminal UI, right-click shows the menu.",
+  "shell-version": ["45", "46", "47"]
+}
