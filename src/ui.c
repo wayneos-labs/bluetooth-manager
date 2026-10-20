@@ -541,14 +541,16 @@ static void draw_details(int y, int x, int h, int w) {
       int n = putf(c.y, vx, c.w - 14, rssi_color(rssi), "%s%lld dBm  ", est ? "≈ " : "", (long long)rssi);
       signal_bars(c.y, vx + n, TRUE, rssi);
       const char *q = rssi >= -55 ? "excellent" : rssi >= -67 ? "good" : rssi >= -78 ? "fair" : "weak";
-      g_autofree char *note = scan ? g_strdup(q)
-          : est ? g_strdup_printf("%s · live link, %+d dB vs. golden range", q, d->link_rssi)
-                : g_strdup_printf("%s · live link", q);
-      put(c.y, vx + n + 5, c.w - 14 - n - 5, C_SUB, note);
+      put(c.y, vx + n + 5, c.w - 14 - n - 5, C_SUB, q);
+      c.y++;
+      if (!scan) {
+        g_autofree char *src = est ? g_strdup_printf("live link, %+d dB vs. golden range", d->link_rssi)
+                                   : g_strdup("live link");
+        kv(&c, "Source", C_SUB, src);
+      }
     } else {
-      put(c.y, vx, c.w - 14, C_DIM, conn ? "measuring…" : "not in range / not scanning");
+      put(c.y++, vx, c.w - 14, C_DIM, conn ? "measuring…" : "not in range / not scanning");
     }
-    c.y++;
   }
   if (d->hist_len > 1 && row_ok(&c)) {
     int vx = label(&c, "History");
