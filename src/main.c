@@ -424,7 +424,9 @@ static void show_help(void) {
           "x  remove               R  re-pair           n  rename\n"
           "f  favorite (auto-reconnect on link loss / when in range)\n"
           "h  toggle A2DP ↔ headset profile    u  use as audio output\n"
-          "s  scan on/off    a  adapter    o  settings    ⇥  filter    /  search\n"
+          "s  scan on/off    a  adapter    o  settings    ⇥  filter    /  search\n"          "Mouse: click selects, double-click connects, right-click opens the menu,\n"
+          "wheel scrolls; header, footer and list title are clickable.\n"
+          "Shift+drag selects text.\n"
           "\n"
           "List columns: C connected · P paired · T trusted · battery · signal\n"
           "Tip: devices must be in pairing mode for the first pairing. If pairing\n"
@@ -607,6 +609,15 @@ static gboolean on_input(gint fd, GIOCondition cond, gpointer ud) {
   (void)fd; (void)cond; (void)ud;
   ncinput ni;
   while (ui_next_input(&ni)) {
+    /* before the release filter: hover motion arrives as a "release" event */
+    if (nckey_mouse_p(ni.id)) {
+      uint32_t key = ui_mouse(&ni);
+      if (key) {
+        ncinput syn = {.id = key};
+        dispatch(&syn);
+      }
+      continue;
+    }
     if (ni.evtype == NCTYPE_RELEASE)
       continue;
     if (ni.id == NCKEY_EOF) { /* terminal went away */

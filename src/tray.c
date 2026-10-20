@@ -68,7 +68,7 @@ static void open_ui(gpointer ud) {
   }
   g_autofree char *exe = self_exe();
   g_autofree char *gt = g_find_program_in_path("gnome-terminal");
-  const char *gt_argv[] = {"gnome-terminal", "--geometry=160x45", "--", exe, NULL};
+  const char *gt_argv[] = {"gnome-terminal", "--geometry=125x35", "--", exe, NULL};
   const char *x_argv[] = {"x-terminal-emulator", "-e", exe, NULL};
   g_autoptr(GError) err = NULL;
   if (!g_spawn_async(NULL, (char **)(gt ? gt_argv : x_argv), NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &err))

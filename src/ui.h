@@ -17,6 +17,9 @@ void ui_move(int delta);
 void ui_cycle_filter(void);
 void ui_set_search(const char *s);
 
+/* Mouse event: updates hover/selection; returns a key to dispatch or 0. */
+uint32_t ui_mouse(const ncinput *ni);
+
 /* Modals are stacked; the callback runs after the modal is closed and
  * free_ud (if set) when it is destroyed. */
 void ui_menu(const char *title, const char *text, char **items, int sel, const char *tag,

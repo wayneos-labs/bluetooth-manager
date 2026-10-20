@@ -22,6 +22,7 @@
 #define C_MAUVE  0xcba6f7
 #define C_TEAL   0x94e2d5
 #define C_PEACH  0xfab387
+#define C_HOVER  0x3a3c50
 
 static struct notcurses *nc;
 static struct ncplane *P;
@@ -51,6 +52,24 @@ typedef struct {
 } Modal;
 
 static GPtrArray *modals;
+
+/* Mouse: clickable regions are registered while drawing each frame. */
+typedef enum { HIT_KEY, HIT_ROW, HIT_ITEM, HIT_MODAL } HitKind;
+
+typedef struct {
+  int y, x, h, w;
+  HitKind kind;
+  int value; /* key code, list index or menu item index */
+} Hit;
+
+static GArray *hits;
+static int mouse_y = -1, mouse_x = -1;
+static gboolean mouse_inert; /* a modal covers the screen: no hover below it */
+static Hit last_hover;
+static gboolean have_hover;
+static gboolean button_down;
+static int last_click_row = -1;
+static gint64 last_click_time;
 
 /* ---------- drawing primitives ---------- */
 
@@ -87,6 +106,24 @@ static int fit(const char *s, int cols, int *width) {
   return p - s;
 }
 
+static void hit_add(int y, int x, int h, int w, HitKind kind, int value) {
+  Hit hit = {y, x, h, w, kind, value};
+  g_array_append_val(hits, hit);
+}
+
+static gboolean hovered(int y, int x, int h, int w) {
+  return !mouse_inert && mouse_y >= y && mouse_y < y + h && mouse_x >= x && mouse_x < x + w;
+}
+
+static const Hit *hit_at(int y, int x) {
+  for (guint i = hits ? hits->len : 0; i > 0; i--) { /* topmost = registered last */
+    const Hit *h = &g_array_index(hits, Hit, i - 1);
+    if (y >= h->y && y < h->y + h->h && x >= h->x && x < h->x + h->w)
+      return h;
+  }
+  return NULL;
+}
+
 static void bg(uint32_t c) { ncplane_set_bg_rgb(P, c); }
 static void bold(gboolean on) { ncplane_set_styles(P, on ? NCSTYLE_BOLD : NCSTYLE_NONE); }
 
@@ -109,6 +146,21 @@ static int putf(int y, int x, int maxw, uint32_t fg, const char *fmt, ...) {
   g_autofree char *s = g_strdup_vprintf(fmt, ap);
   va_end(ap);
   return put(y, x, maxw, fg, s);
+}
+
+/* text that sends `key` when clicked; highlighted while hovered */
+static int put_link(int y, int x, int maxw, uint32_t fg, uint32_t back, const char *s, uint32_t key,
+                    gboolean underline) {
+  int w = MIN(text_w(s), maxw);
+  gboolean hov = hovered(y, x, 1, w);
+  if (w > 0)
+    hit_add(y, x, 1, w, HIT_KEY, key);
+  bg(hov ? C_SEL : back);
+  ncplane_set_styles(P, hov && underline ? NCSTYLE_UNDERLINE : NCSTYLE_NONE);
+  int n = put(y, x, maxw, hov ? C_TEXT : fg, s);
+  ncplane_set_styles(P, NCSTYLE_NONE);
+  bg(back);
+  return n;
 }
 
 static void fill(int y, int x, int h, int w, uint32_t color) {
@@ -283,8 +335,9 @@ void ui_set_search(const char *s) {
   app_dirty();
 }
 
-static void draw_device_row(int y, int x, int w, BtDevice *d, gboolean selected) {
-  uint32_t back = selected ? C_SEL : C_BG;
+static void draw_device_row(int y, int x, int w, BtDevice *d, int idx, gboolean selected) {
+  hit_add(y, x, 1, w, HIT_ROW, idx);
+  uint32_t back = selected ? C_SEL : hovered(y, x, 1, w) ? C_HOVER : C_BG;
   fill(y, x, 1, w, back);
   bg(back);
   gboolean conn = bz_bool(d->dev, "Connected"), paired = bz_bool(d->dev, "Paired");
@@ -336,7 +389,10 @@ static void draw_devices(int y, int x, int h, int w) {
     g_string_append_printf(t, "· /%s ", search);
   title = g_string_free(t, FALSE);
   bg(C_BG);
-  box(y, x, h, w, C_BORDER, C_BG, title, C_BLUE);
+  box(y, x, h, w, C_BORDER, C_BG, NULL, 0);
+  bold(TRUE);
+  put_link(y, x + 2, w - 4, C_BLUE, C_BG, title, NCKEY_TAB, TRUE);
+  bold(FALSE);
 
   int inner = h - 3;
   bg(C_BG);
@@ -356,7 +412,7 @@ static void draw_devices(int y, int x, int h, int w) {
     scroll = sel - inner + 1;
   scroll = CLAMP(scroll, 0, MAX(0, (int)list->len - inner));
   for (int i = 0; i < inner && scroll + i < (int)list->len; i++)
-    draw_device_row(y + 2 + i, x + 1, w - 2, list->pdata[scroll + i], scroll + i == sel);
+    draw_device_row(y + 2 + i, x + 1, w - 2, list->pdata[scroll + i], scroll + i, scroll + i == sel);
   if ((int)list->len > inner) {
     bg(C_BG);
     putf(y + h - 1, x + w - 12, 10, C_DIM, " %d/%u ", sel + 1, list->len);
@@ -564,15 +620,16 @@ static void draw_header(int cols) {
   g_autofree char *alias = bz_str(a->proxy, "Alias");
   g_autofree char *addr = bz_str(a->proxy, "Address");
   g_autofree char *base = g_path_get_basename(a->path);
-  x += putf(0, x, cols - x, C_SUB, " %s · %s · %s ", base, alias ? alias : "?", addr ? addr : "?");
+  g_autofree char *info = g_strdup_printf(" %s · %s · %s ", base, alias ? alias : "?", addr ? addr : "?");
+  x += put_link(0, x, cols - x, C_SUB, C_SURF, info, 'a', FALSE);
 
   gboolean pw = bz_bool(a->proxy, "Powered");
-  x += put(0, x + 1, cols - x, pw ? C_GREEN : C_RED, pw ? "● ON" : "○ OFF") + 2;
+  x += put_link(0, x + 1, cols - x, pw ? C_GREEN : C_RED, C_SURF, pw ? "● ON" : "○ OFF", 'a', FALSE) + 2;
   if (bz_bool(a->proxy, "Discovering")) {
     g_autofree char *s = g_strdup_printf("%s Scanning", spinner());
-    x += put(0, x + 1, cols - x, C_TEAL, s) + 2;
+    x += put_link(0, x + 1, cols - x, C_TEAL, C_SURF, s, 's', FALSE) + 2;
   } else if (pw) {
-    x += put(0, x + 1, cols - x, C_DIM, "○ Idle") + 2;
+    x += put_link(0, x + 1, cols - x, C_DIM, C_SURF, "○ Idle", 's', FALSE) + 2;
   }
   if (bz_bool(a->proxy, "Pairable"))
     x += put(0, x + 1, cols - x, C_MAUVE, "Pairable") + 2;
@@ -615,24 +672,57 @@ static void draw_log(int y, int x, int h, int w) {
   }
 }
 
+#define FOOTER_ROWS 2
+
+/* all shortcuts as a table: each column holds two related keys */
 static void draw_footer(int y, int cols) {
-  static const char *keys[][2] = {
-    {"⏎", "connect"}, {"␣", "menu"}, {"s", "scan"}, {"p", "pair"}, {"t", "trust"},
-    {"d", "disconnect"}, {"x", "remove"}, {"f", "fav"}, {"h", "profile"}, {"a", "adapter"},
-    {"o", "settings"}, {"⇥", "filter"}, {"/", "search"}, {"?", "help"}, {"q", "quit"},
+  static const struct { const char *key, *label; uint32_t code; } keys[][FOOTER_ROWS] = {
+    {{"⏎", "connect", NCKEY_ENTER},  {"c", "connect only", 'c'}},
+    {{"d", "disconnect", 'd'},       {"x", "remove", 'x'}},
+    {{"p", "pair", 'p'},             {"R", "re-pair", 'R'}},
+    {{"t", "trust", 't'},            {"b", "block", 'b'}},
+    {{"f", "favorite", 'f'},         {"n", "rename", 'n'}},
+    {{"h", "profile", 'h'},          {"u", "output", 'u'}},
+    {{"␣", "menu", ' '},             {"↑↓", "select", 0}},
+    {{"s", "scan", 's'},             {"a", "adapter", 'a'}},
+    {{"/", "search", '/'},           {"⇥", "filter", NCKEY_TAB}},
+    {{"o", "settings", 'o'},         {"?", "help", '?'}},
+    {{"q", "quit", 'q'},             {NULL, NULL, 0}},
   };
-  fill(y, 0, 1, cols, C_SURF);
-  bg(C_SURF);
-  int x = 1;
-  for (gsize i = 0; i < G_N_ELEMENTS(keys); i++) {
-    int need = text_w(keys[i][0]) + text_w(keys[i][1]) + 3;
-    if (x + need > cols)
-      break;
-    bold(TRUE);
-    x += put(y, x, cols - x, C_BLUE, keys[i][0]);
-    bold(FALSE);
-    x += put(y, x + 1, cols - x, C_SUB, keys[i][1]) + 3;
+  enum { NCOLS = G_N_ELEMENTS(keys) };
+  int width[NCOLS], total = 0, shown = 0;
+  for (int c = 0; c < NCOLS; c++) {
+    width[c] = 0;
+    for (int r = 0; r < FOOTER_ROWS; r++)
+      if (keys[c][r].key)
+        width[c] = MAX(width[c], text_w(keys[c][r].key) + 1 + text_w(keys[c][r].label));
+    if (1 + total + width[c] + 2 * shown > cols - 1)
+      break; /* narrow terminal: drop trailing columns */
+    total += width[c];
+    shown++;
   }
+  /* spread the spare room evenly between the columns */
+  int gap = shown > 1 ? MAX(2, (cols - 2 - total) / (shown - 1)) : 2;
+
+  fill(y, 0, FOOTER_ROWS, cols, C_SURF);
+  bg(C_SURF);
+  for (int c = 0, x = 1; c < shown; x += width[c] + gap, c++)
+    for (int r = 0; r < FOOTER_ROWS; r++) {
+      if (!keys[c][r].key)
+        continue;
+      int ew = text_w(keys[c][r].key) + 1 + text_w(keys[c][r].label);
+      gboolean hov = keys[c][r].code && hovered(y + r, x - 1, 1, ew + 2);
+      if (keys[c][r].code)
+        hit_add(y + r, x - 1, 1, ew + 2, HIT_KEY, keys[c][r].code);
+      if (hov)
+        fill(y + r, x - 1, 1, ew + 2, C_SEL);
+      bg(hov ? C_SEL : C_SURF);
+      bold(TRUE);
+      int kw = put(y + r, x, cols - x, C_BLUE, keys[c][r].key);
+      bold(FALSE);
+      put(y + r, x + kw + 1, cols - x - kw - 1, hov ? C_TEXT : C_SUB, keys[c][r].label);
+      bg(C_SURF);
+    }
 }
 
 /* ---------- modals ---------- */
@@ -673,6 +763,7 @@ static void draw_modal(Modal *m, int rows, int cols) {
   int y = (rows - h) / 2, x = (cols - w) / 2;
 
   fill(y, x, h, w, C_SURF);
+  hit_add(y, x, h, w, HIT_MODAL, 0);
   g_autofree char *title = g_strdup_printf(" %s ", m->title);
   box(y, x, h, w, C_BLUE, C_SURF, title, C_BLUE);
   bg(C_SURF);
@@ -687,6 +778,7 @@ static void draw_modal(Modal *m, int rows, int cols) {
     first = CLAMP(m->sel - room + 1, 0, items - room);
   for (int i = first; i < items && yy < y + h - 2; i++, yy++) {
     gboolean s = i == m->sel;
+    hit_add(yy, x + 2, 1, w - 4, HIT_ITEM, i);
     if (s) {
       fill(yy, x + 2, 1, w - 4, C_SEL);
       bold(TRUE);
@@ -710,7 +802,7 @@ static void draw_modal(Modal *m, int rows, int cols) {
     put(yy, x + 4 + n, 1, C_BLUE, "▏");
   }
   bg(C_SURF);
-  const char *hint = m->kind == M_MENU ? "↑↓ select  ⏎ ok  q cancel"
+  const char *hint = m->kind == M_MENU ? "↑↓/click select  ⏎ ok  q cancel"
                    : m->kind == M_PROMPT ? "⏎ ok  esc cancel" : "any key closes";
   put(y + h - 2, x + w - text_w(hint) - 3, w - 4, C_DIM, hint);
 }
@@ -853,6 +945,83 @@ void ui_modal_input(const ncinput *ni) {
   app_dirty();
 }
 
+/* ---------- mouse ---------- */
+
+static gboolean same_hit(const Hit *a, const Hit *b) {
+  return a->kind == b->kind && a->value == b->value && a->y == b->y && a->x == b->x;
+}
+
+uint32_t ui_mouse(const ncinput *ni) {
+  mouse_y = ni->y;
+  mouse_x = ni->x;
+  const Hit *h = hit_at(mouse_y, mouse_x);
+  Modal *m = ui_modal_active() ? modals->pdata[modals->len - 1] : NULL;
+
+  /* notcurses reports plain motion as NCKEY_MOTION/release, and motion with
+   * a held button as repeated button presses: treat those as motion too */
+  gboolean button = ni->id >= NCKEY_BUTTON1 && ni->id <= NCKEY_BUTTON3;
+  if (button && ni->evtype == NCTYPE_RELEASE) {
+    button_down = FALSE;
+    return 0;
+  }
+  gboolean drag = button && button_down;
+  if (button)
+    button_down = TRUE;
+
+  if (ni->id == NCKEY_MOTION || drag) {
+    if (m && m->kind == M_MENU && h && h->kind == HIT_ITEM && m->sel != h->value)
+      m->sel = h->value; /* hover selects menu items */
+    if (have_hover != (h != NULL) || (h && !same_hit(h, &last_hover)))
+      app_dirty();
+    have_hover = h != NULL;
+    if (h)
+      last_hover = *h;
+    return 0;
+  }
+
+  if (ni->id == NCKEY_SCROLL_UP || ni->id == NCKEY_SCROLL_DOWN) {
+    int delta = ni->id == NCKEY_SCROLL_UP ? -1 : 1;
+    if (!m)
+      return delta < 0 ? NCKEY_UP : NCKEY_DOWN;
+    if (m->kind == M_MENU && m->items->len) {
+      m->sel = (m->sel + delta + (int)m->items->len) % (int)m->items->len;
+      app_dirty();
+    }
+    return 0;
+  }
+
+  gboolean left = ni->id == NCKEY_BUTTON1, right = ni->id == NCKEY_BUTTON3;
+  if (m) {
+    if (!left)
+      return 0;
+    if (h && h->kind == HIT_ITEM)
+      modal_close(m, h->value, NULL);
+    else if (!h || m->kind == M_INFO)
+      modal_close(m, -1, NULL); /* click outside cancels */
+    return 0;
+  }
+  if (!h || !(left || right))
+    return 0;
+
+  if (h->kind == HIT_KEY)
+    return left ? (uint32_t)h->value : 0;
+  if (h->kind == HIT_ROW) {
+    g_autoptr(GPtrArray) list = visible();
+    select_idx(list, h->value);
+    app_dirty();
+    if (right)
+      return ' '; /* device menu */
+    gint64 now = g_get_monotonic_time();
+    if (last_click_row == h->value && now - last_click_time < 400 * 1000) {
+      last_click_row = -1;
+      return NCKEY_ENTER; /* double-click */
+    }
+    last_click_row = h->value;
+    last_click_time = now;
+  }
+  return 0;
+}
+
 /* ---------- lifecycle & render ---------- */
 
 gboolean ui_init(void) {
@@ -865,6 +1034,8 @@ gboolean ui_init(void) {
   ncchannels_set_fg_rgb(&ch, C_TEXT);
   ncchannels_set_bg_rgb(&ch, C_BG);
   ncplane_set_base(P, " ", 0, ch);
+  notcurses_mice_enable(nc, NCMICE_MOVE_EVENT | NCMICE_BUTTON_EVENT);
+  hits = g_array_new(FALSE, FALSE, sizeof(Hit));
   return TRUE;
 }
 
@@ -898,6 +1069,8 @@ void ui_render(void) {
   ncplane_set_styles(P, NCSTYLE_NONE);
   bg(C_BG);
   ncplane_erase(P);
+  g_array_set_size(hits, 0);
+  mouse_inert = ui_modal_active();
 
   if (rows < 20 || cols < 72) {
     put(rows / 2, 2, cols - 4, C_YELLOW, "Terminal too small (need 72×20)");
@@ -905,14 +1078,18 @@ void ui_render(void) {
     return;
   }
   int log_h = MAX(6, (int)rows / 4);
-  int main_h = rows - 2 - log_h;
+  int main_h = rows - 1 - FOOTER_ROWS - log_h;
   int left_w = CLAMP((int)cols * 11 / 20, 44, (int)cols - 38);
 
   draw_header(cols);
   draw_devices(1, 0, main_h, left_w);
   draw_details(1, left_w, main_h, cols - left_w);
   draw_log(1 + main_h, 0, log_h, cols);
-  draw_footer(rows - 1, cols);
+  draw_footer(rows - FOOTER_ROWS, cols);
+  if (ui_modal_active()) {
+    g_array_set_size(hits, 0); /* only the modal is clickable */
+    mouse_inert = FALSE;
+  }
   for (guint i = 0; modals && i < modals->len; i++)
     draw_modal(modals->pdata[i], rows, cols);
   notcurses_render(nc);

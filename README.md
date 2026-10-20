@@ -60,6 +60,8 @@ Use a terminal of at least 72×20 with UTF-8 and true color for the intended loo
 
 In menus: `↑`/`↓` select, `Enter` or `1`–`9` choose, `q`, `←` or `Backspace` cancel.
 
+**Mouse**: click selects a device, double-click connects, right-click opens the device menu, the wheel scrolls. Footer shortcuts, the header (adapter, scan state) and the device-list title are clickable; clickable elements highlight on hover. In menus, hovering selects and clicking chooses; clicking outside closes. Use Shift+drag to select text.
+
 ### First pairing
 
 Put the device into pairing mode, start scanning with `s`, select it and press `Enter`. If pairing keeps failing, press `R` and also clear the pairing memory on the device itself.
