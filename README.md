@@ -60,7 +60,7 @@ Use a terminal of at least 72×20 with UTF-8 and true color for the intended loo
 
 In menus: `↑`/`↓` select, `Enter` or `1`–`9` choose, `q`, `←` or `Backspace` cancel.
 
-**Mouse**: click selects a device, double-click connects, right-click opens the device menu, the wheel scrolls. Footer shortcuts, the header (adapter, scan state) and the device-list title are clickable; clickable elements highlight on hover. In menus, hovering selects and clicking chooses; clicking outside closes. Use Shift+drag to select text.
+**Mouse**: click selects a device, double-click connects, right-click opens the device menu. The wheel moves through the device list, and scrolls the details and the event log when over them. Scrollbars on the right edge of list, details and log can be clicked and dragged. Footer shortcuts, the header (adapter, scan state) and the device-list title are clickable; clickable elements highlight on hover. In menus, hovering selects and clicking chooses; clicking outside closes. Use Shift+drag to select text.
 
 ### First pairing
 
