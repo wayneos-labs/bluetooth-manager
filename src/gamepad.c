@@ -1,6 +1,7 @@
 #include "gamepad.h"
 #include "app.h"
 #include "bluez.h"
+#include "config.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <glib-unix.h>
@@ -199,6 +200,10 @@ static void open_src(Pad *p, const char *hid, int s) {
 
 static gboolean scan(gpointer data) {
   (void)data;
+  if (!cfg.wii_gamepad) { /* switched off, e.g. for Dolphin's "Real Wii Remote" */
+    g_hash_table_remove_all(pads);
+    return G_SOURCE_CONTINUE;
+  }
   g_autoptr(GHashTable) live = g_hash_table_new(g_str_hash, g_str_equal);
   g_autoptr(GPtrArray) devs = bz_devices();
   for (guint i = 0; i < devs->len; i++) {

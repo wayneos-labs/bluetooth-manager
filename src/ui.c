@@ -711,7 +711,7 @@ static void draw_footer(int y, int cols) {
     {{"s", "scan", 's'},             {"a", "adapter", 'a'}},
     {{"/", "search", '/'},           {"⇥", "filter", NCKEY_TAB}},
     {{"o", "settings", 'o'},         {"?", "help", '?'}},
-    {{"q", "quit", 'q'},             {NULL, NULL, 0}},
+    {{"q", "quit", 'q'},             {"w", "wii pad", 'w'}},
   };
   enum { NCOLS = G_N_ELEMENTS(keys) };
   int width[NCOLS], total = 0, shown = 0;

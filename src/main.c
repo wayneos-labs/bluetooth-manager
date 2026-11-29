@@ -140,6 +140,13 @@ static void toggle_fav(BtDevice *d) {
           fav ? " (auto-reconnect enabled)" : "");
 }
 
+static void toggle_wii_pad(void) {
+  cfg.wii_gamepad = !cfg.wii_gamepad;
+  config_save();
+  app_log(LOG_INFO, cfg.wii_gamepad ? "Wii virtual pad on: Remote + Nunchuk merged for games"
+                                    : "Wii virtual pad off: Dolphin can use it as \"Real Wii Remote\"");
+}
+
 static void use_as_output(BtDevice *d) {
   g_autoptr(GError) err = NULL;
   g_autofree char *name = bz_label(d);
@@ -425,7 +432,7 @@ static void show_help(void) {
           "f  favorite (auto-reconnect on link loss / when in range)\n"
           "h  toggle A2DP ↔ headset profile    u  use as audio output\n"
           "s  scan on/off    a  adapter    o  settings    ⇥  filter    /  search\n"
-          "Mouse: click selects, double-click connects, right-click opens the menu,\n"
+          "w  Wii virtual pad on/off (off for Dolphin's \"Real Wii Remote\")\n"          "Mouse: click selects, double-click connects, right-click opens the menu,\n"
           "wheel scrolls; header, footer and list title are clickable.\n"
           "Shift+drag selects text.\n"
           "\n"
@@ -574,6 +581,7 @@ static void handle_key(const ncinput *ni) {
   case 's': smart_toggle_scan(); return;
   case 'a': adapter_menu(); return;
   case 'o': settings_menu(0); return;
+  case 'w': toggle_wii_pad(); return;
   case NCKEY_TAB: ui_cycle_filter(); return;
   case '/': ui_prompt("Search", "Filter by name or address:", "", FALSE, NULL, search_cb, NULL, NULL); return;
   case NCKEY_ESC: ui_set_search(NULL); return;

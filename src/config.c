@@ -14,6 +14,7 @@ const ConfigOpt config_opts[] = {
   {"auto_audio",     "Switch audio output to device on connect",     &cfg.auto_audio,     TRUE},
   {"prefer_a2dp",    "Force high-quality A2DP profile on connect",   &cfg.prefer_a2dp,    TRUE},
   {"hide_unnamed",   "Hide devices without a name",                  &cfg.hide_unnamed,   FALSE},
+  {"wii_gamepad",    "Merge Wii Remote + Nunchuk into a virtual pad", &cfg.wii_gamepad,    TRUE},
 };
 const int config_nopts = G_N_ELEMENTS(config_opts);
 
