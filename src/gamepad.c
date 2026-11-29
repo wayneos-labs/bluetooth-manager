@@ -244,6 +244,14 @@ static gboolean scan(gpointer data) {
   return G_SOURCE_CONTINUE;
 }
 
+guint gamepad_count(void) {
+  return pads ? g_hash_table_size(pads) : 0;
+}
+
+gboolean gamepad_has(const char *addr) {
+  return pads && g_hash_table_contains(pads, addr);
+}
+
 void gamepad_set_active(gboolean on) {
   if (!pads)
     pads = g_hash_table_new_full(g_str_hash, g_str_equal, NULL, (GDestroyNotify)pad_free);

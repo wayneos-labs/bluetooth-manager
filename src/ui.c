@@ -2,6 +2,7 @@
 #include "app.h"
 #include "audio.h"
 #include "config.h"
+#include "gamepad.h"
 #include "info.h"
 #include "smart.h"
 #include <stdarg.h>
@@ -332,6 +333,23 @@ void ui_set_search(const char *s) {
   app_dirty();
 }
 
+/* virtual pad state of a Wii device; NULL when there's nothing to show */
+static const char *wii_pad_state(BtDevice *d, uint32_t *col) {
+  gboolean conn = bz_bool(d->dev, "Connected");
+  if (!bz_is_wii(d) || (!conn && !bz_bool(d->dev, "Paired")))
+    return NULL;
+  if (!cfg.wii_gamepad) {
+    *col = C_DIM;
+    return "off";
+  }
+  if (gamepad_has(d->address)) {
+    *col = C_GREEN;
+    return "on";
+  }
+  *col = conn ? C_YELLOW : C_DIM;
+  return conn ? "starting" : "when connected";
+}
+
 static void draw_device_row(int y, int x, int w, BtDevice *d, int idx, gboolean selected) {
   hit_add(y, x, 1, w, HIT_ROW, idx);
   uint32_t back = selected ? C_SEL : hovered(y, x, 1, w) ? C_HOVER : C_BG;
@@ -353,8 +371,14 @@ static void draw_device_row(int y, int x, int w, BtDevice *d, int idx, gboolean 
   int right = 14;
   bold(conn);
   uint32_t ncol = blocked ? C_RED : conn ? C_TEXT : (paired || have_rssi) ? C_TEXT : C_DIM;
-  put(y, x + 5, w - 5 - right - 1, ncol, name);
+  int nw = put(y, x + 5, w - 5 - right - 1, ncol, name);
   bold(FALSE);
+  uint32_t pcol;
+  const char *pad = bz_bool(d->dev, "Connected") ? wii_pad_state(d, &pcol) : NULL;
+  if (pad) {
+    g_autofree char *tag = g_str_equal(pad, "on") ? g_strdup("[pad]") : g_strdup_printf("[pad %s]", pad);
+    put(y, x + 6 + nw, w - 6 - nw - right - 1, pcol, tag);
+  }
 
   int rx = x + w - right;
   if (d->busy) {
@@ -593,6 +617,14 @@ static void draw_details(int y, int x, int h, int w) {
     const char *model = wii_name(dev), *extn = wii_name(ext);
     kv(&c, "Model", C_TEXT, model);
     kv(&c, "Extension", ext && g_str_equal(ext, "none") ? C_DIM : C_TEXT, extn);
+    uint32_t pcol;
+    const char *pad = wii_pad_state(d, &pcol);
+    if (pad) {
+      g_autofree char *v = g_str_equal(pad, "on") ? g_strdup("● on · \"Nintendo Wii Remote\" (w: off)")
+                         : g_str_equal(pad, "off") ? g_strdup("○ off (w: on)")
+                         : g_strdup_printf("○ %s", pad);
+      kv(&c, "Virtual pad", pcol, v);
+    }
   }
 
   if (conn && smart_is_audio(d)) {
@@ -661,11 +693,25 @@ static void draw_header(int cols) {
     x += put(0, x + 1, cols - x, C_PEACH, "Visible") + 2;
 
   g_autoptr(GPtrArray) all = bz_devices();
-  int nc_ = 0, np = 0;
+  int nc_ = 0, np = 0, wii = 0, wii_conn = 0;
   for (guint i = 0; i < all->len; i++) {
     BtDevice *d = all->pdata[i];
-    nc_ += bz_bool(d->dev, "Connected");
+    gboolean c = bz_bool(d->dev, "Connected");
+    nc_ += c;
     np += bz_bool(d->dev, "Paired");
+    if ((c || bz_bool(d->dev, "Paired")) && bz_is_wii(d)) {
+      wii++;
+      wii_conn += c;
+    }
+  }
+  if (wii) { /* virtual Wii pad: w toggles it */
+    if (!cfg.wii_gamepad)
+      x += put_link(0, x + 1, cols - x, C_DIM, C_SURF, "○ Wii pad off", 'w') + 2;
+    else if (gamepad_count())
+      x += put_link(0, x + 1, cols - x, C_GREEN, C_SURF, "● Wii pad", 'w') + 2;
+    else
+      x += put_link(0, x + 1, cols - x, wii_conn ? C_YELLOW : C_DIM, C_SURF,
+                    wii_conn ? "○ Wii pad starting" : "○ Wii pad", 'w') + 2;
   }
   g_autoptr(GDateTime) now = g_date_time_new_now_local();
   g_autofree char *clock = g_date_time_format(now, "%H:%M:%S");
