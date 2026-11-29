@@ -39,6 +39,7 @@ void config_load(void) {
 
   if (!cfg.favorites)
     cfg.favorites = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+  g_hash_table_remove_all(cfg.favorites); /* reload replaces them */
   g_auto(GStrv) favs = have ? g_key_file_get_string_list(kf, "devices", "favorites", NULL, NULL) : NULL;
   for (char **f = favs; f && *f; f++)
     g_hash_table_add(cfg.favorites, g_ascii_strup(*f, -1));

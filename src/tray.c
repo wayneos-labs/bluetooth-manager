@@ -281,6 +281,7 @@ static void ui_vanished(GDBusConnection *c, const char *name, gpointer ud) {
   if (!ui_open)
     return;
   ui_open = FALSE;
+  config_load(); /* the TUI may have changed settings */
   smart_set_paused(FALSE);
   app_log(LOG_INFO, "Terminal UI closed — background automation resumed");
   update_icon();
