@@ -455,6 +455,20 @@ static char *ago(gint64 t) {
   return g_strdup_printf("%lldm ago", (long long)s / 60);
 }
 
+/* hid-wiimote sysfs values (devtype, extension) → display names */
+static const char *wii_name(const char *v) {
+  static const char *names[][2] = {
+    {"gen10", "Wii Remote"}, {"gen20", "Wii Remote Plus"}, {"balanceboard", "Balance Board"},
+    {"procontroller", "Wii U Pro Controller"}, {"none", "none plugged in"}, {"nunchuk", "Nunchuk"},
+    {"classic", "Classic Controller"}, {"motionp", "MotionPlus"}, {"motionp+nunchuk", "MotionPlus + Nunchuk"},
+    {"motionp+classic", "MotionPlus + Classic Controller"}, {"drums", "Drums"}, {"guitar", "Guitar"},
+  };
+  for (gsize i = 0; v && i < G_N_ELEMENTS(names); i++)
+    if (g_str_equal(v, names[i][0]))
+      return names[i][1];
+  return v;
+}
+
 static void draw_details(int y, int x, int h, int w) {
   bg(C_BG);
   box(y, x, h, w, C_BORDER, C_BG, " Details ", C_BLUE);
@@ -568,6 +582,17 @@ static void draw_details(int y, int x, int h, int w) {
     for (int i = 0; i < 10; i++)
       put(c.y, vx + i, 1, i < (pct + 5) / 10 ? batt_color(pct) : C_BORDER, "━");
     putf(c.y++, vx + 11, 6, batt_color(pct), "%d%%", pct);
+  }
+
+  if (bz_is_wii(d)) {
+    section(&c, "Wii");
+    if (!paired)
+      kv(&c, "Pairing", C_TEXT, "press the red SYNC button, then Enter (not 1+2)");
+    g_autofree char *dev = conn ? bz_hid_attr(d, "devtype") : NULL;
+    g_autofree char *ext = conn ? bz_hid_attr(d, "extension") : NULL;
+    const char *model = wii_name(dev), *extn = wii_name(ext);
+    kv(&c, "Model", C_TEXT, model);
+    kv(&c, "Extension", ext && g_str_equal(ext, "none") ? C_DIM : C_TEXT, extn);
   }
 
   if (conn && smart_is_audio(d)) {
