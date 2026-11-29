@@ -55,6 +55,9 @@ int bz_battery(BtDevice *d);      /* -1 if unknown */
 gboolean bz_rssi(BtDevice *d, int *dbm); /* scan RSSI, else estimate from the live link */
 int bz_link_dbm(BtDevice *d);
 void bz_poll_link(void);          /* refresh link RSSI of connected devices */
+char *bz_hid_dir(const char *addr);         /* sysfs dir of the kernel's BT HID device, or NULL */
+char *bz_hid_attr(BtDevice *d, const char *attr); /* stripped sysfs attribute of it, or NULL */
+gboolean bz_is_wii(BtDevice *d);           /* Wii Remote / Plus, Balance Board, Wii U Pro */
 gboolean bz_has_uuid(BtDevice *d, const char *short_uuid);
 void bz_set_busy(BtDevice *d, const char *label);
 

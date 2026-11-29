@@ -341,6 +341,46 @@ static int kernel_battery(BtDevice *d) {
   return -1;
 }
 
+char *bz_hid_dir(const char *addr) {
+  g_autofree char *want = g_strconcat("HID_UNIQ=", addr, NULL);
+  g_autoptr(GDir) dir = g_dir_open("/sys/bus/hid/devices", 0, NULL);
+  const char *e;
+  while (dir && (e = g_dir_read_name(dir))) {
+    if (!g_str_has_prefix(e, "0005:")) /* bus 0005 = Bluetooth */
+      continue;
+    g_autofree char *path = g_build_filename("/sys/bus/hid/devices", e, "uevent", NULL);
+    g_autofree char *text = NULL;
+    if (!g_file_get_contents(path, &text, NULL, NULL))
+      continue;
+    g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
+    for (char **l = lines; *l; l++)
+      if (g_ascii_strcasecmp(*l, want) == 0)
+        return g_build_filename("/sys/bus/hid/devices", e, NULL);
+  }
+  return NULL;
+}
+
+char *bz_hid_attr(BtDevice *d, const char *attr) {
+  g_autofree char *dir = bz_hid_dir(d->address);
+  g_autofree char *path = dir ? g_build_filename(dir, attr, NULL) : NULL;
+  char *text = NULL;
+  if (!path || !g_file_get_contents(path, &text, NULL, NULL))
+    return NULL;
+  return g_strstrip(text);
+}
+
+/* Names BlueZ's wiimote plugin matches to supply the binary PIN. */
+gboolean bz_is_wii(BtDevice *d) {
+  static const char *names[] = {"Nintendo RVL-CNT-01", "Nintendo RVL-CNT-01-TR",
+                                "Nintendo RVL-CNT-01-UC", "Nintendo RVL-WBC-01"};
+  g_autofree char *name = bz_str(d->dev, "Name");
+  for (gsize i = 0; name && i < G_N_ELEMENTS(names); i++)
+    if (g_str_equal(name, names[i]))
+      return TRUE;
+  g_autofree char *ma = bz_str(d->dev, "Modalias");
+  return ma && (g_str_has_prefix(ma, "usb:v057Ep0306") || g_str_has_prefix(ma, "usb:v057Ep0330"));
+}
+
 int bz_battery(BtDevice *d) {
   gint64 v;
   if (bz_int(d->battery, "Percentage", &v))

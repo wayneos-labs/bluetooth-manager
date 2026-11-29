@@ -538,6 +538,12 @@ static void agent_handler(AgentReq *req) {
             "agent", agent_menu_cb, req, NULL);
     return;
   case AG_PIN:
+    if (d && bz_is_wii(d)) { /* its PIN is binary; only BlueZ's wiimote plugin can send it */
+      app_log(LOG_ERR, "%s: BlueZ asked us for the PIN — the Wii PIN can't be typed. "
+              "Press the red SYNC button (not 1+2) and pair again", name);
+      agent_reject(req);
+      return;
+    }
     text = g_strdup_printf("PIN code for %s\n(old devices often use 0000 or 1234):", name);
     ui_prompt("Pairing PIN", text, "0000", FALSE, "agent", agent_pin_cb, req, NULL);
     return;

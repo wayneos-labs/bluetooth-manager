@@ -5,7 +5,7 @@
 #include "ui.h"
 #include <string.h>
 
-typedef enum { ST_START, ST_WAIT_SEEN, ST_PAIR, ST_TRUST, ST_WAIT_HID, ST_CONNECT } Stage;
+typedef enum { ST_START, ST_WAIT_SEEN, ST_WAIT_NAME, ST_PAIR, ST_TRUST, ST_WAIT_HID, ST_CONNECT } Stage;
 typedef enum { OP_FULL, OP_PAIR, OP_CONNECT } OpKind;
 
 typedef struct {
@@ -19,6 +19,7 @@ typedef struct {
   gboolean skip_trust;
   gboolean connect_ok;  /* Connect() succeeded in this operation */
   gboolean hid_waited;  /* waited for the kernel to register the input device */
+  gboolean name_waited; /* waited for the remote name before pairing */
   int hid_ticks;
   gboolean quiet;       /* automatic operation, less log noise */
   guint timer;
@@ -392,6 +393,13 @@ static void pair_done(const char *addr, GError *e, gpointer ud) {
     op_later(op, 2000);
     return;
   }
+  BtDevice *d = bz_find(addr);
+  if (d && bz_is_wii(d)) { /* discoverable only ~20 s: a re-pair round can't catch it */
+    g_autofree char *m = g_strdup_printf("pairing failed: %s — press the red SYNC button "
+                                         "(not 1+2) and pair again while the LEDs blink", bz_err_msg(e));
+    op_finish(op, FALSE, m);
+    return;
+  }
   if ((bz_err_is(e, "AuthenticationFailed") || bz_err_is(e, "ConnectionAttemptFailed")) &&
       cfg.auto_repair && !op->repaired) {
     do_repair(op, bz_err_msg(e));
@@ -429,22 +437,8 @@ static gboolean is_input(BtDevice *d) {
 /* BlueZ "Connected" only means the radio link is up. An input device really
  * works once the kernel has registered it as a Bluetooth HID device. */
 static gboolean hid_ready(const char *addr) {
-  g_autofree char *want = g_strconcat("HID_UNIQ=", addr, NULL);
-  g_autoptr(GDir) dir = g_dir_open("/sys/bus/hid/devices", 0, NULL);
-  const char *e;
-  while (dir && (e = g_dir_read_name(dir))) {
-    if (!g_str_has_prefix(e, "0005:")) /* bus 0005 = Bluetooth */
-      continue;
-    g_autofree char *path = g_build_filename("/sys/bus/hid/devices", e, "uevent", NULL);
-    g_autofree char *text = NULL;
-    if (!g_file_get_contents(path, &text, NULL, NULL))
-      continue;
-    g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
-    for (char **l = lines; *l; l++)
-      if (g_ascii_strcasecmp(*l, want) == 0)
-        return TRUE;
-  }
-  return FALSE;
+  g_autofree char *dir = bz_hid_dir(addr);
+  return dir != NULL;
 }
 
 static gboolean hid_poll(gpointer data) {
@@ -530,8 +524,22 @@ static void step(Op *op) {
   if (!paired && op->kind != OP_CONNECT) {
     if (!op->waited && !seen_recently(d)) {
       bz_set_busy(d, "Searching");
-      app_log(LOG_INFO, "%s: not in range yet, scanning…", op->name);
+      if (bz_is_wii(d))
+        app_log(LOG_INFO, "%s: press the red SYNC button under the battery cover, scanning…", op->name);
+      else
+        app_log(LOG_INFO, "%s: not in range yet, scanning…", op->name);
       wait_for_device(op, 20);
+      return;
+    }
+    /* Legacy-PIN devices like the Wii Remote get their PIN from a BlueZ
+     * plugin that matches the remote name: resolve it before pairing. */
+    if (!bz_has_name(d) && bz_bool(d->dev, "LegacyPairing") && !op->name_waited) {
+      op->name_waited = TRUE;
+      op->st = ST_WAIT_NAME;
+      bz_set_busy(d, "Resolving name");
+      if (!discovering())
+        bz_discovery(TRUE, cfg.transport);
+      op_later(op, 6000);
       return;
     }
     pause_scan();
@@ -711,6 +719,11 @@ void smart_event(BtDevice *d, const char *prop, GVariant *val) {
   gboolean added = g_str_equal(prop, "+added");
   gboolean rssi = g_str_equal(prop, "RSSI") && val;
 
+  if (op && op->st == ST_WAIT_NAME && g_str_equal(prop, "Name") && val) {
+    op->st = ST_START;
+    op_later(op, 200);
+    return;
+  }
   if ((added || rssi) && op && op->st == ST_WAIT_SEEN) {
     op->st = ST_START;
     op_later(op, 400); /* let properties settle */
