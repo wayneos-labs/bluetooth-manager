@@ -20,7 +20,8 @@ add_executable(bluetooth-manager
   src/config.c
   src/info.c
   src/hci.c
-  src/tray.c)
+  src/tray.c
+  src/gamepad.c)
 target_link_libraries(bluetooth-manager PRIVATE PkgConfig::DEPS)
 target_compile_options(bluetooth-manager PRIVATE -Wall -Wextra)
 

@@ -23,6 +23,7 @@ cmake --install build --prefix ~/.local   # user install incl. .desktop
 - `agent.c` Agent1 · `smart.c` automation (pair→trust→connect, retries, re-pair, auto-reconnect, audio)
 - `tray.c` `--tray` background mode (indicator, pauses automation while TUI owns `…UI` bus name) · D-Bus iface `io.github.bluetooth_manager.Tray` used by `gnome-shell-extension/` (icon, left/right click) · `hci.c` link RSSI
 - `audio.c` pactl (LC_ALL=C) · `ui.c` notcurses rendering + modals · `main.c` keys, menus, agent prompts
+- `gamepad.c` merges Wii Remote + Nunchuk into one uinput pad "Nintendo Wii Remote" (grabs the originals; no motion: uinput has no uniq for SDL sensor pairing)
 - Config: `~/.config/bluetooth-manager/config.ini`
 - Event log: `~/.local/state/bluetooth-manager/events.log` (check here when debugging user sessions)
 
