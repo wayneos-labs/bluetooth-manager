@@ -125,7 +125,7 @@ static void ctx_show(MenuCtx *c, GPtrArray *labels, const char *title, const cha
 /* ---------- device menus ---------- */
 
 enum { A_SMART, A_CONNECT, A_DISCONNECT, A_PAIR, A_TRUST, A_BLOCK, A_FAV, A_RENAME,
-       A_PROFILE, A_OUTPUT, A_SERVICE, A_REPAIR, A_REMOVE };
+       A_PROFILE, A_OUTPUT, A_WIIPAD, A_SERVICE, A_REPAIR, A_REMOVE };
 
 static void confirm_remove(BtDevice *d);
 static void rename_device(BtDevice *d);
@@ -182,6 +182,7 @@ static void device_menu_cb(int idx, gpointer ud) {
   case A_RENAME: rename_device(d); break;
   case A_PROFILE: profile_menu(d); break;
   case A_OUTPUT: use_as_output(d); break;
+  case A_WIIPAD: toggle_wii_pad(); break;
   case A_SERVICE: service_menu(d); break;
   case A_REPAIR: smart_repair(d); break;
   case A_REMOVE: confirm_remove(d); break;
@@ -209,6 +210,8 @@ static void device_menu(BtDevice *d) {
     ctx_add(c, l, A_PROFILE, NULL, "Audio profile…");
     ctx_add(c, l, A_OUTPUT, NULL, "Use as audio output");
   }
+  if (bz_is_wii(d))
+    ctx_add(c, l, A_WIIPAD, NULL, cfg.wii_gamepad ? "Turn virtual pad off  (for Dolphin)" : "Turn virtual pad on");
   g_auto(GStrv) uuids = bz_strv(d->dev, "UUIDs");
   if (paired && uuids && *uuids)
     ctx_add(c, l, A_SERVICE, NULL, "Connect single profile…");
