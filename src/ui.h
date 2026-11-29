@@ -14,6 +14,7 @@ gboolean ui_animating(void);
 
 BtDevice *ui_selected(void);
 void ui_move(int delta);
+void ui_scroll_details(int delta);
 void ui_cycle_filter(void);
 void ui_set_search(const char *s);
 

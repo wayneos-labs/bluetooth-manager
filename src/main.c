@@ -435,6 +435,7 @@ static void show_help(void) {
           "f  favorite (auto-reconnect on link loss / when in range)\n"
           "h  toggle A2DP ↔ headset profile    u  use as audio output\n"
           "s  scan on/off    a  adapter    o  settings    ⇥  filter    /  search\n"
+          "J/K  scroll the details · mouse wheel scrolls details and events · scrollbars can be dragged\n"
           "w  Wii virtual pad on/off (off for Dolphin's \"Real Wii Remote\")\n"          "Mouse: click selects, double-click connects, right-click opens the menu,\n"
           "wheel scrolls; header, footer and list title are clickable.\n"
           "Shift+drag selects text.\n"
@@ -585,6 +586,8 @@ static void handle_key(const ncinput *ni) {
   case 'a': adapter_menu(); return;
   case 'o': settings_menu(0); return;
   case 'w': toggle_wii_pad(); return;
+  case 'J': ui_scroll_details(1); return;
+  case 'K': ui_scroll_details(-1); return;
   case NCKEY_TAB: ui_cycle_filter(); return;
   case '/': ui_prompt("Search", "Filter by name or address:", "", FALSE, NULL, search_cb, NULL, NULL); return;
   case NCKEY_ESC: ui_set_search(NULL); return;
