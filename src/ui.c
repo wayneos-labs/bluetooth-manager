@@ -819,23 +819,19 @@ static void draw_log(int y, int x, int h, int w) {
   scrollbar(SC_LOG);
 }
 
-#define FOOTER_ROWS 2
+#define FOOTER_ROWS 3
 
-/* all shortcuts as a table: each column holds two related keys */
+/* all shortcuts as a table: each column holds three related keys */
 static void draw_footer(int y, int cols) {
   static const struct { const char *key, *label; uint32_t code; } keys[][FOOTER_ROWS] = {
-    {{"⏎", "connect", NCKEY_ENTER},  {"c", "connect only", 'c'}},
-    {{"d", "disconnect", 'd'},       {"x", "remove", 'x'}},
-    {{"p", "pair", 'p'},             {"R", "re-pair", 'R'}},
-    {{"t", "trust", 't'},            {"b", "block", 'b'}},
-    {{"f", "favorite", 'f'},         {"n", "rename", 'n'}},
-    {{"h", "profile", 'h'},          {"u", "output", 'u'}},
-    {{"␣", "menu", ' '},             {"↑↓", "select", 0}},
-    {{"s", "scan", 's'},             {"a", "adapter", 'a'}},
-    {{"/", "search", '/'},           {"⇥", "filter", NCKEY_TAB}},
-    {{"J", "details ↓", 'J'},        {"K", "details ↑", 'K'}},
-    {{"o", "settings", 'o'},         {"?", "help", '?'}},
-    {{"q", "quit", 'q'},             {"w", "wii pad", 'w'}},
+    {{"⏎", "connect", NCKEY_ENTER},  {"c", "connect only", 'c'}, {"d", "disconnect", 'd'}},
+    {{"p", "pair", 'p'},             {"R", "re-pair", 'R'},      {"x", "remove", 'x'}},
+    {{"t", "trust", 't'},            {"b", "block", 'b'},        {"f", "favorite", 'f'}},
+    {{"n", "rename", 'n'},           {"h", "profile", 'h'},      {"u", "output", 'u'}},
+    {{"␣", "menu", ' '},             {"↑↓", "select", 0},        {"/", "search", '/'}},
+    {{"s", "scan", 's'},             {"a", "adapter", 'a'},      {"⇥", "filter", NCKEY_TAB}},
+    {{"J", "details ↓", 'J'},        {"K", "details ↑", 'K'},    {"w", "wii pad", 'w'}},
+    {{"o", "settings", 'o'},         {"?", "help", '?'},         {"q", "quit", 'q'}},
   };
   enum { NCOLS = G_N_ELEMENTS(keys) };
   int width[NCOLS], total = 0, shown = 0;
