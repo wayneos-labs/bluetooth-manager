@@ -476,8 +476,18 @@ static void draw_devices(int y, int x, int h, int w) {
   bg(C_BG);
   box(y, x, h, w, C_BORDER, C_BG, NULL, 0);
   bold(TRUE);
-  put_link(y, x + 2, w - 4, C_BLUE, C_BG, title, NCKEY_TAB);
+  int tw = put_link(y, x + 2, w - 4, C_BLUE, C_BG, title, NCKEY_TAB);
   bold(FALSE);
+  g_autoptr(GPtrArray) all = bz_devices();
+  int nconn = 0, npaired = 0;
+  for (guint i = 0; i < all->len; i++) {
+    nconn += bz_bool(((BtDevice *)all->pdata[i])->dev, "Connected");
+    npaired += bz_bool(((BtDevice *)all->pdata[i])->dev, "Paired");
+  }
+  g_autofree char *counts = g_strdup_printf(" %d connected · %d paired · %u seen ", nconn, npaired, all->len);
+  int cw = text_w(counts);
+  if (tw + cw + 5 <= w)
+    put(y, x + w - cw - 2, cw, C_SUB, counts);
 
   int inner = h - 3;
   bg(C_BG);
@@ -752,8 +762,15 @@ static void draw_details(int y, int x, int h, int w) {
 
 /* ---------- header, log, footer ---------- */
 
-static void draw_header(int cols) {
-  fill(0, 0, 1, cols, C_SURF);
+static void draw_header(int width) {
+  fill(0, 0, 1, width, C_SURF);
+  /* the clock stays at the right edge; everything else is clipped before it */
+  g_autoptr(GDateTime) now = g_date_time_new_now_local();
+  g_autofree char *clock = g_date_time_format(now, " %H:%M:%S ");
+  int cw = text_w(clock);
+  if (width >= 40)
+    put(0, width - cw, cw, C_SUB, clock);
+  int cols = width >= 40 ? width - cw - 1 : width;
   bg(C_SURF);
   bold(TRUE);
   int x = put(0, 1, cols, C_BLUE, " ᛒ Bluetooth Manager ") + 1;
@@ -800,12 +817,10 @@ static void draw_header(int cols) {
     x += put(0, x + 1, cols - x, C_PEACH, "Visible") + 2;
 
   g_autoptr(GPtrArray) all = bz_devices();
-  int nc_ = 0, np = 0, wii = 0, wii_conn = 0;
+  int wii = 0, wii_conn = 0;
   for (guint i = 0; i < all->len; i++) {
     BtDevice *d = all->pdata[i];
     gboolean c = bz_bool(d->dev, "Connected");
-    nc_ += c;
-    np += bz_bool(d->dev, "Paired");
     if ((c || bz_bool(d->dev, "Paired")) && bz_is_wii(d)) {
       wii++;
       wii_conn += c;
@@ -820,12 +835,6 @@ static void draw_header(int cols) {
       x += put_link(0, x + 1, cols - x, wii_conn ? C_YELLOW : C_DIM, C_SURF,
                     wii_conn ? "○ Wii pad starting" : "○ Wii pad", 'w') + 2;
   }
-  g_autoptr(GDateTime) now = g_date_time_new_now_local();
-  g_autofree char *clock = g_date_time_format(now, "%H:%M:%S");
-  g_autofree char *right = g_strdup_printf("%d connected · %d paired · %u seen   %s ", nc_, np, all->len, clock);
-  int rw = text_w(right);
-  if (x + rw < cols)
-    put(0, cols - rw, rw, C_SUB, right);
 }
 
 static void draw_log(int y, int x, int h, int w) {
