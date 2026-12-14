@@ -476,7 +476,7 @@ static void draw_devices(int y, int x, int h, int w) {
   bg(C_BG);
   box(y, x, h, w, C_BORDER, C_BG, NULL, 0);
   bold(TRUE);
-  int tw = put_link(y, x + 2, w - 4, C_BLUE, C_BG, title, NCKEY_TAB);
+  put_link(y, x + 2, w - 4, C_BLUE, C_BG, title, NCKEY_TAB);
   bold(FALSE);
   g_autoptr(GPtrArray) all = bz_devices();
   int nconn = 0, npaired = 0;
@@ -486,8 +486,8 @@ static void draw_devices(int y, int x, int h, int w) {
   }
   g_autofree char *counts = g_strdup_printf(" %d connected · %d paired · %u seen ", nconn, npaired, all->len);
   int cw = text_w(counts);
-  if (tw + cw + 5 <= w)
-    put(y, x + w - cw - 2, cw, C_SUB, counts);
+  if (cw + 14 <= w) /* bottom border, right; the scroll position goes left */
+    put(y + h - 1, x + w - cw - 2, cw, C_SUB, counts);
 
   int inner = h - 3;
   bg(C_BG);
@@ -515,7 +515,7 @@ static void draw_devices(int y, int x, int h, int w) {
   scrollbar(SC_LIST);
   if ((int)list->len > inner) {
     bg(C_BG);
-    putf(y + h - 1, x + w - 12, 10, C_DIM, " %d/%u ", sel + 1, list->len);
+    putf(y + h - 1, x + 2, 10, C_DIM, " %d/%u ", sel + 1, list->len);
   }
 }
 
