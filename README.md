@@ -10,6 +10,7 @@ Interactive terminal Bluetooth manager for Ubuntu. Talks to BlueZ directly over 
 - **Audio**: on connect, switches to the high-quality A2DP profile and makes the device the default output, moving running streams. `h` toggles A2DP ↔ headset (mic), `u` sets it as output.
 - **Built-in pairing agent**: PIN, passkey and confirmation prompts appear in the UI.
 - **Adapter control**: power (with rfkill unblock), discoverable, pairable, rename, power-cycle reset, multiple adapters.
+- **Multiple adapters**: the list shows the devices of all adapters, each row tagged with its adapter (`hci1`), and scanning runs on every powered adapter. Pick one in the adapter menu (`a`) to show and scan only that one; "Show devices of all adapters" switches back. Power, rename and the other adapter actions apply to the adapter shown in the header.
 - **Detailed info**: RSSI with signal history, Tx power, battery, class, vendor, profiles/services, audio state.
 
 ## Requirements
