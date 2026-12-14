@@ -604,10 +604,11 @@ static void draw_details(int y, int x, int h, int w) {
   g_autofree char *addr = g_strdup_printf("%s  (%s)", d->address, atype ? atype : "?");
   kv(&c, "Address", C_TEXT, addr);
   BtAdapter *ad = bz_dev_adapter(d);
-  if (ad && bz_adapters()->len > 1) {
+  if (ad) {
     g_autofree char *ad_alias = bz_str(ad->proxy, "Alias");
+    g_autofree char *ad_addr = bz_str(ad->proxy, "Address");
     g_autofree char *ad_base = g_path_get_basename(ad->path);
-    g_autofree char *ad_s = g_strdup_printf("%s · %s", ad_base, ad_alias ? ad_alias : "?");
+    g_autofree char *ad_s = g_strdup_printf("%s · %s · %s", ad_base, ad_alias ? ad_alias : "?", ad_addr ? ad_addr : "?");
     kv(&c, "Adapter", C_TEXT, ad_s);
   }
   g_autofree char *type = have_cls
@@ -778,9 +779,8 @@ static void draw_header(int cols) {
     info = g_strdup_printf(" All adapters (%u) ", ads->len);
   } else {
     g_autofree char *alias = bz_str(a->proxy, "Alias");
-    g_autofree char *addr = bz_str(a->proxy, "Address");
     g_autofree char *base = g_path_get_basename(a->path);
-    info = g_strdup_printf(" %s · %s · %s ", base, alias ? alias : "?", addr ? addr : "?");
+    info = g_strdup_printf(" %s · %s ", base, alias ? alias : "?");
   }
   x += put_link(0, x, cols - x, C_SUB, C_SURF, info, 'a');
 
