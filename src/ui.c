@@ -596,6 +596,13 @@ static void draw_details(int y, int x, int h, int w) {
     kv(&c, "Real name", C_TEXT, name);
   g_autofree char *addr = g_strdup_printf("%s  (%s)", d->address, atype ? atype : "?");
   kv(&c, "Address", C_TEXT, addr);
+  BtAdapter *ad = bz_dev_adapter(d);
+  if (ad && bz_adapters()->len > 1) {
+    g_autofree char *ad_alias = bz_str(ad->proxy, "Alias");
+    g_autofree char *ad_base = g_path_get_basename(ad->path);
+    g_autofree char *ad_s = g_strdup_printf("%s · %s", ad_base, ad_alias ? ad_alias : "?");
+    kv(&c, "Adapter", C_TEXT, ad_s);
+  }
   g_autofree char *type = have_cls
       ? g_strdup_printf("%s · %s · class 0x%06llX", info_icon_label(icon), info_major_class(cls), (long long)cls)
       : g_strdup(info_icon_label(icon));

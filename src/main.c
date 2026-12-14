@@ -304,7 +304,7 @@ static void service_menu(BtDevice *d) {
 
 /* ---------- adapter & settings ---------- */
 
-enum { AD_POWER, AD_DISCOVERABLE, AD_PAIRABLE, AD_RENAME, AD_RESET, AD_RESCAN, AD_SWITCH };
+enum { AD_POWER, AD_DISCOVERABLE, AD_PAIRABLE, AD_RENAME, AD_RESET, AD_RESCAN, AD_SWITCH, AD_ALL };
 
 static gboolean power_on_later(gpointer ud) {
   (void)ud;
@@ -351,6 +351,9 @@ static void adapter_cb(int idx, gpointer ud) {
   case AD_SWITCH:
     bz_select_adapter(atoi(c->args->pdata[idx]));
     break;
+  case AD_ALL:
+    bz_show_all();
+    break;
   }
 }
 
@@ -370,12 +373,15 @@ static void adapter_menu(void) {
   ctx_add(c, l, AD_RESET, NULL, "Reset adapter  (power cycle, fixes stuck states)");
   ctx_add(c, l, AD_RESCAN, NULL, "Restart scan");
   GPtrArray *ads = bz_adapters();
+  gboolean all = bz_showing_all();
+  if (ads->len > 1)
+    ctx_add(c, l, AD_ALL, NULL, "%s Show devices of all adapters", all ? "●" : "○");
   for (guint i = 0; ads->len > 1 && i < ads->len; i++) {
     BtAdapter *o = ads->pdata[i];
     g_autofree char *idx = g_strdup_printf("%u", i);
     g_autofree char *alias = bz_str(o->proxy, "Alias");
     g_autofree char *base = g_path_get_basename(o->path);
-    ctx_add(c, l, AD_SWITCH, idx, "%s Use %s (%s)", o == a ? "●" : "○", base, alias ? alias : "?");
+    ctx_add(c, l, AD_SWITCH, idx, "%s Use only %s (%s)", !all && o == a ? "●" : "○", base, alias ? alias : "?");
   }
   g_autofree char *alias = bz_str(a->proxy, "Alias");
   g_autofree char *title = g_strdup_printf("Adapter · %s", alias ? alias : a->path);

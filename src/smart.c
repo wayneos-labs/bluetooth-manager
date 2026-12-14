@@ -500,13 +500,19 @@ static void connect_done(const char *addr, GError *e, gpointer ud) {
 }
 
 static void step(Op *op) {
-  BtAdapter *a = bz_adapter();
+  BtDevice *d = bz_find(op->addr);
+  BtAdapter *a = d ? bz_dev_adapter(d) : bz_adapter();
   if (!a) {
     op_finish(op, FALSE, "no Bluetooth adapter");
     return;
   }
-  BtDevice *d = bz_find(op->addr);
   if (!bz_bool(a->proxy, "Powered")) {
+    if (a != bz_adapter()) {
+      g_autofree char *base = g_path_get_basename(a->path);
+      g_autofree char *msg = g_strdup_printf("adapter %s is powered off", base);
+      op_finish(op, FALSE, msg);
+      return;
+    }
     if (op->tries++ >= 3) {
       op_finish(op, FALSE, "adapter won't power on");
       return;

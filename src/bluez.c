@@ -9,6 +9,7 @@ static GDBusConnection *conn;
 static GHashTable *devices;   /* path -> BtDevice* */
 static GPtrArray *adapters;   /* BtAdapter* */
 static guint cur_adapter;
+static gboolean all_adapters = TRUE;
 static BzEventFn handler;
 
 static void emit(BtDevice *d, const char *prop, GVariant *val) {
@@ -221,9 +222,30 @@ BtAdapter *bz_adapter(void) {
 }
 
 void bz_select_adapter(guint idx) {
-  if (idx < adapters->len)
+  if (idx < adapters->len) {
     cur_adapter = idx;
+    all_adapters = FALSE;
+  }
   app_dirty();
+}
+
+void bz_show_all(void) {
+  all_adapters = TRUE;
+  app_dirty();
+}
+
+gboolean bz_showing_all(void) { return all_adapters; }
+
+static gboolean on_adapter(BtDevice *d, BtAdapter *a) {
+  size_t n = strlen(a->path);
+  return strncmp(d->path, a->path, n) == 0 && d->path[n] == '/';
+}
+
+BtAdapter *bz_dev_adapter(BtDevice *d) {
+  for (guint i = 0; i < adapters->len; i++)
+    if (on_adapter(d, adapters->pdata[i]))
+      return adapters->pdata[i];
+  return NULL;
 }
 
 GPtrArray *bz_devices(void) {
@@ -231,26 +253,32 @@ GPtrArray *bz_devices(void) {
   BtAdapter *a = bz_adapter();
   if (!a)
     return out;
-  g_autofree char *prefix = g_strconcat(a->path, "/", NULL);
   GHashTableIter it;
-  gpointer k, v;
+  gpointer v;
   g_hash_table_iter_init(&it, devices);
-  while (g_hash_table_iter_next(&it, &k, &v))
-    if (g_str_has_prefix(k, prefix))
+  while (g_hash_table_iter_next(&it, NULL, &v))
+    if (all_adapters ? bz_dev_adapter(v) != NULL : on_adapter(v, a))
       g_ptr_array_add(out, v);
   return out;
 }
 
+/* A device known to several adapters: prefer the one on the current adapter. */
 BtDevice *bz_find(const char *addr) {
   if (!addr)
     return NULL;
   g_autoptr(GPtrArray) list = bz_devices();
+  BtAdapter *a = bz_adapter();
+  BtDevice *found = NULL;
   for (guint i = 0; i < list->len; i++) {
     BtDevice *d = list->pdata[i];
-    if (g_ascii_strcasecmp(d->address, addr) == 0)
-      return d;
+    if (g_ascii_strcasecmp(d->address, addr) == 0) {
+      if (on_adapter(d, a))
+        return d;
+      if (!found)
+        found = d;
+    }
   }
-  return NULL;
+  return found;
 }
 
 GVariant *bz_prop(GDBusProxy *p, const char *prop) {
@@ -309,7 +337,7 @@ char *bz_label(BtDevice *d) {
   g_autoptr(GPtrArray) list = bz_devices();
   for (guint i = 0; i < list->len; i++) {
     BtDevice *o = list->pdata[i];
-    g_autofree char *other = o == d ? NULL : bz_name(o);
+    g_autofree char *other = g_str_equal(o->address, d->address) ? NULL : bz_name(o);
     if (other && g_str_equal(other, name)) {
       char *label = g_strdup_printf("%s ·%s", name, d->address + 12);
       g_free(name);
@@ -419,14 +447,12 @@ gboolean bz_rssi(BtDevice *d, int *dbm) {
 }
 
 void bz_poll_link(void) {
-  BtAdapter *a = bz_adapter();
-  if (!a)
-    return;
-  const char *base = strrchr(a->path, '/');
-  int dev_id = base && g_str_has_prefix(base, "/hci") ? atoi(base + 4) : 0;
   g_autoptr(GPtrArray) list = bz_devices();
   for (guint i = 0; i < list->len; i++) {
     BtDevice *d = list->pdata[i];
+    BtAdapter *a = bz_dev_adapter(d);
+    const char *base = a ? strrchr(a->path, '/') : NULL;
+    int dev_id = base && g_str_has_prefix(base, "/hci") ? atoi(base + 4) : 0;
     d->link_valid = bz_bool(d->dev, "Connected") &&
                     hci_read_rssi(dev_id, d->address, &d->link_rssi, &d->link_le);
     if (d->link_valid && !bz_prop_present(d->dev, "RSSI"))

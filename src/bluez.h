@@ -37,8 +37,11 @@ GDBusConnection *bz_conn(void);
 
 GPtrArray *bz_adapters(void);
 BtAdapter *bz_adapter(void);
-void bz_select_adapter(guint idx);
-GPtrArray *bz_devices(void);   /* new array (not owning) for current adapter */
+void bz_select_adapter(guint idx); /* also limits the device list to it */
+void bz_show_all(void);            /* list devices of every adapter (default) */
+gboolean bz_showing_all(void);
+BtAdapter *bz_dev_adapter(BtDevice *d);
+GPtrArray *bz_devices(void);   /* new array (not owning) for the shown adapter(s) */
 BtDevice *bz_find(const char *addr);
 
 /* Cached property getters. NULL proxy is allowed. */
