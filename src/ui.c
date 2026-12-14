@@ -762,23 +762,41 @@ static void draw_header(int cols) {
     put(0, x + 1, cols - x, C_RED, "no adapter");
     return;
   }
-  g_autofree char *alias = bz_str(a->proxy, "Alias");
-  g_autofree char *addr = bz_str(a->proxy, "Address");
-  g_autofree char *base = g_path_get_basename(a->path);
-  g_autofree char *info = g_strdup_printf(" %s · %s · %s ", base, alias ? alias : "?", addr ? addr : "?");
+  GPtrArray *ads = bz_adapters();
+  gboolean multi = bz_showing_all() && ads->len > 1;
+  guint npw = 0, npair = 0, nvis = 0;
+  for (guint i = 0; i < ads->len; i++) {
+    BtAdapter *o = ads->pdata[i];
+    if (multi || o == a) {
+      npw += bz_bool(o->proxy, "Powered");
+      npair += bz_bool(o->proxy, "Pairable");
+      nvis += bz_bool(o->proxy, "Discoverable");
+    }
+  }
+  g_autofree char *info = NULL;
+  if (multi) {
+    info = g_strdup_printf(" All adapters (%u) ", ads->len);
+  } else {
+    g_autofree char *alias = bz_str(a->proxy, "Alias");
+    g_autofree char *addr = bz_str(a->proxy, "Address");
+    g_autofree char *base = g_path_get_basename(a->path);
+    info = g_strdup_printf(" %s · %s · %s ", base, alias ? alias : "?", addr ? addr : "?");
+  }
   x += put_link(0, x, cols - x, C_SUB, C_SURF, info, 'a');
 
-  gboolean pw = bz_bool(a->proxy, "Powered");
-  x += put_link(0, x + 1, cols - x, pw ? C_GREEN : C_RED, C_SURF, pw ? "● ON" : "○ OFF", 'a') + 2;
+  gboolean pw = npw > 0;
+  g_autofree char *pws = multi && pw && npw < ads->len ? g_strdup_printf("● %u/%u ON", npw, ads->len)
+                                                       : g_strdup(pw ? "● ON" : "○ OFF");
+  x += put_link(0, x + 1, cols - x, !pw ? C_RED : multi && npw < ads->len ? C_YELLOW : C_GREEN, C_SURF, pws, 'a') + 2;
   if (bz_discovering()) {
     g_autofree char *s = g_strdup_printf("%s Scanning", spinner());
     x += put_link(0, x + 1, cols - x, C_TEAL, C_SURF, s, 's') + 2;
   } else if (pw) {
     x += put_link(0, x + 1, cols - x, C_DIM, C_SURF, "○ Idle", 's') + 2;
   }
-  if (bz_bool(a->proxy, "Pairable"))
+  if (npair)
     x += put(0, x + 1, cols - x, C_MAUVE, "Pairable") + 2;
-  if (bz_bool(a->proxy, "Discoverable"))
+  if (nvis)
     x += put(0, x + 1, cols - x, C_PEACH, "Visible") + 2;
 
   g_autoptr(GPtrArray) all = bz_devices();
