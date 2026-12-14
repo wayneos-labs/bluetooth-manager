@@ -77,10 +77,7 @@ static void simple_done(const char *addr, GError *e, gpointer what) {
 
 /* ---------- scanning ---------- */
 
-static gboolean discovering(void) {
-  BtAdapter *a = bz_adapter();
-  return a && bz_bool(a->proxy, "Discovering");
-}
+static gboolean discovering(void) { return bz_discovering(); }
 
 static void pause_scan(void) {
   if (cfg.pause_scan && discovering())

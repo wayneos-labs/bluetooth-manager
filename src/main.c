@@ -349,11 +349,18 @@ static void adapter_cb(int idx, gpointer ud) {
     smart_set_scan(TRUE);
     break;
   case AD_SWITCH:
-    bz_select_adapter(atoi(c->args->pdata[idx]));
+  case AD_ALL: { /* move a running scan to the newly shown adapter(s) */
+    gboolean scanning = bz_discovering();
+    if (scanning)
+      bz_discovery(FALSE, cfg.transport);
+    if (act == AD_ALL)
+      bz_show_all();
+    else
+      bz_select_adapter(atoi(c->args->pdata[idx]));
+    if (scanning)
+      bz_discovery(TRUE, cfg.transport);
     break;
-  case AD_ALL:
-    bz_show_all();
-    break;
+  }
   }
 }
 
@@ -404,8 +411,7 @@ static void settings_cb(int idx, gpointer ud) {
         cur = i;
     g_free(cfg.transport);
     cfg.transport = g_strdup(t[(cur + 1) % 3]);
-    BtAdapter *a = bz_adapter();
-    if (a && bz_bool(a->proxy, "Discovering")) {
+    if (bz_discovering()) {
       smart_set_scan(FALSE);
       smart_set_scan(TRUE);
     }

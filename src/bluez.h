@@ -71,6 +71,7 @@ void bz_set(const char *path, const char *iface, const char *prop, GVariant *v,
             const char *addr, BzDone cb, gpointer ud);
 void bz_remove(BtDevice *d, BzDone cb, gpointer ud);
 void bz_discovery(gboolean on, const char *transport);
+gboolean bz_discovering(void);   /* any shown adapter is scanning */
 
 gboolean bz_err_is(const GError *e, const char *name);  /* e.g. "AuthenticationFailed" */
 const char *bz_err_msg(const GError *e);

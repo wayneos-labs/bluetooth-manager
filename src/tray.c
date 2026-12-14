@@ -204,7 +204,7 @@ static void build_menu(void) {
 
   menu_add(NULL, M_SEPARATOR, NULL, NULL, NULL);
   menu_add("Bluetooth", M_CHECK | (powered ? M_CHECKED : 0) | (a ? 0 : M_DISABLED), power_cb, NULL, NULL);
-  menu_add("Scanning", M_CHECK | (a && bz_bool(a->proxy, "Discovering") ? M_CHECKED : 0) |
+  menu_add("Scanning", M_CHECK | (bz_discovering() ? M_CHECKED : 0) |
            (powered ? 0 : M_DISABLED), scan_cb, NULL, NULL);
   menu_add(NULL, M_SEPARATOR, NULL, NULL, NULL);
   menu_add("Quit", 0, quit_cb, NULL, NULL);

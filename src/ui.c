@@ -426,15 +426,22 @@ static void draw_device_row(int y, int x, int w, BtDevice *d, int idx, gboolean 
   put(y, x + 3, 1, conn ? C_GREEN : paired ? C_BLUE : C_SUB, info_icon_glyph(icon));
 
   int right = 14;
+  BtAdapter *ad = bz_showing_all() && bz_adapters()->len > 1 ? bz_dev_adapter(d) : NULL;
+  g_autofree char *ad_base = ad ? g_path_get_basename(ad->path) : NULL;
+  int adw = ad_base ? text_w(ad_base) + 1 : 0;
+  if (ad_base && w - 5 - right - adw - 1 >= 8) /* keep at least a short name */
+    put(y, x + w - right - adw - 1, adw, C_DIM, ad_base);
+  else
+    adw = 0;
   bold(conn);
   uint32_t ncol = blocked ? C_RED : conn ? C_TEXT : (paired || have_rssi) ? C_TEXT : C_DIM;
-  int nw = put(y, x + 5, w - 5 - right - 1, ncol, name);
+  int nw = put(y, x + 5, w - 5 - right - adw - 1, ncol, name);
   bold(FALSE);
   uint32_t pcol;
   const char *pad = bz_bool(d->dev, "Connected") ? wii_pad_state(d, &pcol) : NULL;
   if (pad) {
     g_autofree char *tag = g_str_equal(pad, "on") ? g_strdup("[pad]") : g_strdup_printf("[pad %s]", pad);
-    put(y, x + 6 + nw, w - 6 - nw - right - 1, pcol, tag);
+    put(y, x + 6 + nw, w - 6 - nw - right - adw - 1, pcol, tag);
   }
 
   int rx = x + w - right;
@@ -763,7 +770,7 @@ static void draw_header(int cols) {
 
   gboolean pw = bz_bool(a->proxy, "Powered");
   x += put_link(0, x + 1, cols - x, pw ? C_GREEN : C_RED, C_SURF, pw ? "● ON" : "○ OFF", 'a') + 2;
-  if (bz_bool(a->proxy, "Discovering")) {
+  if (bz_discovering()) {
     g_autofree char *s = g_strdup_printf("%s Scanning", spinner());
     x += put_link(0, x + 1, cols - x, C_TEAL, C_SURF, s, 's') + 2;
   } else if (pw) {
@@ -1224,8 +1231,7 @@ gboolean ui_next_input(ncinput *ni) {
 }
 
 gboolean ui_animating(void) {
-  BtAdapter *a = bz_adapter();
-  if (a && bz_bool(a->proxy, "Discovering"))
+  if (bz_discovering())
     return TRUE;
   g_autoptr(GPtrArray) all = bz_devices();
   for (guint i = 0; i < all->len; i++)

@@ -524,10 +524,7 @@ static void discovery_done(const char *addr, GError *e, gpointer ud) {
     app_log(LOG_WARN, "%s discovery: %s", ud ? "Start" : "Stop", bz_err_msg(e));
 }
 
-void bz_discovery(gboolean on, const char *transport) {
-  BtAdapter *a = bz_adapter();
-  if (!a)
-    return;
+static void adapter_discovery(BtAdapter *a, gboolean on, const char *transport) {
   if (on) {
     GVariantBuilder b;
     g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
@@ -538,6 +535,26 @@ void bz_discovery(gboolean on, const char *transport) {
   }
   bz_call(a->path, BZ_ADAPTER, on ? "StartDiscovery" : "StopDiscovery", NULL, 5000, NULL,
           discovery_done, GINT_TO_POINTER(on));
+}
+
+/* Showing all adapters: also every other powered adapter. */
+void bz_discovery(gboolean on, const char *transport) {
+  BtAdapter *cur = bz_adapter();
+  for (guint i = 0; i < adapters->len; i++) {
+    BtAdapter *a = adapters->pdata[i];
+    if (a == cur || (all_adapters && bz_bool(a->proxy, "Powered")))
+      adapter_discovery(a, on, transport);
+  }
+}
+
+gboolean bz_discovering(void) {
+  BtAdapter *cur = bz_adapter();
+  for (guint i = 0; i < adapters->len; i++) {
+    BtAdapter *a = adapters->pdata[i];
+    if ((a == cur || all_adapters) && bz_bool(a->proxy, "Discovering"))
+      return TRUE;
+  }
+  return FALSE;
 }
 
 gboolean bz_err_is(const GError *e, const char *name) {
