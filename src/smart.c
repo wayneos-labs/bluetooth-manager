@@ -3,6 +3,7 @@
 #include "audio.h"
 #include "config.h"
 #include "gamepad.h"
+#include "dsu.h"
 #include "ui.h"
 #include <string.h>
 
@@ -66,6 +67,7 @@ void smart_init(void) {
   recon = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)recon_free);
   low_batt = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
   gamepad_set_active(!paused);
+  dsu_set_active(!paused);
 }
 
 static void simple_done(const char *addr, GError *e, gpointer what) {
@@ -155,6 +157,7 @@ void smart_power(gboolean on) {
 void smart_set_paused(gboolean p) {
   paused = p;
   gamepad_set_active(!p);
+  dsu_set_active(!p);
 }
 
 static gboolean can_auto(BtDevice *d) {

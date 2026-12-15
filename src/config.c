@@ -15,6 +15,7 @@ const ConfigOpt config_opts[] = {
   {"prefer_a2dp",    "Force high-quality A2DP profile on connect",   &cfg.prefer_a2dp,    TRUE},
   {"hide_unnamed",   "Hide devices without a name",                  &cfg.hide_unnamed,   FALSE},
   {"wii_gamepad",    "Merge Wii Remote + Nunchuk into a virtual pad", &cfg.wii_gamepad,    TRUE},
+  {"wii_dsu",        "Wii motion for emulators (DSU, UDP 26760)",   &cfg.wii_dsu,        FALSE},
 };
 const int config_nopts = G_N_ELEMENTS(config_opts);
 

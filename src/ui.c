@@ -2,6 +2,7 @@
 #include "app.h"
 #include "audio.h"
 #include "config.h"
+#include "dsu.h"
 #include "gamepad.h"
 #include "info.h"
 #include "smart.h"
@@ -549,6 +550,25 @@ static void kv(Cursor *c, const char *l, uint32_t col, const char *v) {
   put(c->y++, vx, c->w - 14, col, v);
 }
 
+/* DSU motion server rows of a Wii device's details */
+static void wii_motion_rows(Cursor *c, BtDevice *d, gboolean conn) {
+  DsuState st = dsu_state();
+  switch (st) {
+  case DSU_OFF:       kv(c, "Motion", C_DIM, "○ off (e: on)"); return;
+  case DSU_PORT_BUSY: kv(c, "Motion", C_RED, "○ UDP port " G_STRINGIFY(DSU_PORT) " busy: another motion server? (e: off)"); return;
+  case DSU_STARTING:  kv(c, "Motion", C_YELLOW, "○ starting (e: off)"); return;
+  default:            kv(c, "Motion", C_GREEN, "● on · UDP 127.0.0.1:" G_STRINGIFY(DSU_PORT) " (e: off)");
+  }
+  int rs = dsu_slot(d->address, FALSE), ns = dsu_slot(d->address, TRUE);
+  if (rs >= 0) {
+    g_autofree char *v = ns >= 0 ? g_strdup_printf("Remote %d · Nunchuk %d", rs, ns) : g_strdup_printf("Remote %d", rs);
+    kv(c, "Motion slots", C_TEXT, v);
+  } else {
+    kv(c, "Motion slots", conn ? C_YELLOW : C_DIM, conn ? "starting" : "when connected");
+  }
+  kv(c, "Emulator", st == DSU_READING ? C_GREEN : C_DIM, st == DSU_READING ? "● reading motion" : "○ none reading yet");
+}
+
 static char *ago(gint64 t) {
   if (!t)
     return g_strdup("never (this session)");
@@ -722,6 +742,8 @@ static void draw_details(int y, int x, int h, int w) {
                          : g_strdup_printf("○ %s", pad);
       kv(&c, "Virtual pad", pcol, v);
     }
+    if (pad) /* shown for the same devices as the pad */
+      wii_motion_rows(&c, d, conn);
   }
 
   if (conn && smart_is_audio(d)) {
@@ -834,6 +856,11 @@ static void draw_header(int width) {
     else
       x += put_link(0, x + 1, cols - x, wii_conn ? C_YELLOW : C_DIM, C_SURF,
                     wii_conn ? "○ Wii pad starting" : "○ Wii pad", 'w') + 2;
+    DsuState st = dsu_state(); /* motion server: e toggles it */
+    uint32_t mcol = st == DSU_OFF ? C_DIM : st == DSU_PORT_BUSY ? C_RED : st == DSU_STARTING ? C_YELLOW : C_GREEN;
+    const char *mtxt = st == DSU_OFF ? "○ Wii motion off" : st == DSU_PORT_BUSY ? "○ Wii motion port busy"
+                     : st == DSU_STARTING ? "○ Wii motion starting" : "● Wii motion";
+    x += put_link(0, x + 1, cols - x, mcol, C_SURF, mtxt, 'e') + 2;
   }
 }
 
@@ -871,7 +898,8 @@ static void draw_footer(int y, int cols) {
     {{"n", "rename", 'n'},           {"h", "profile", 'h'},      {"u", "output", 'u'}},
     {{"␣", "menu", ' '},             {"↑↓", "select", 0},        {"/", "search", '/'}},
     {{"s", "scan", 's'},             {"a", "adapter", 'a'},      {"⇥", "filter", NCKEY_TAB}},
-    {{"J", "details ↓", 'J'},        {"K", "details ↑", 'K'},    {"w", "wii pad", 'w'}},
+    {{"J", "details ↓", 'J'},        {"K", "details ↑", 'K'},    {NULL, NULL, 0}},
+    {{"w", "wii pad", 'w'},          {"e", "wii motion", 'e'},   {NULL, NULL, 0}},
     {{"o", "settings", 'o'},         {"?", "help", '?'},         {"q", "quit", 'q'}},
   };
   enum { NCOLS = G_N_ELEMENTS(keys) };

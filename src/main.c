@@ -3,6 +3,7 @@
 #include "audio.h"
 #include "bluez.h"
 #include "config.h"
+#include "dsu.h"
 #include "info.h"
 #include "smart.h"
 #include "tray.h"
@@ -125,7 +126,7 @@ static void ctx_show(MenuCtx *c, GPtrArray *labels, const char *title, const cha
 /* ---------- device menus ---------- */
 
 enum { A_SMART, A_CONNECT, A_DISCONNECT, A_PAIR, A_TRUST, A_BLOCK, A_FAV, A_RENAME,
-       A_PROFILE, A_OUTPUT, A_WIIPAD, A_SERVICE, A_REPAIR, A_REMOVE };
+       A_PROFILE, A_OUTPUT, A_WIIPAD, A_WIIMOTION, A_SERVICE, A_REPAIR, A_REMOVE };
 
 static void confirm_remove(BtDevice *d);
 static void rename_device(BtDevice *d);
@@ -145,6 +146,13 @@ static void toggle_wii_pad(void) {
   config_save();
   app_log(LOG_INFO, cfg.wii_gamepad ? "Wii virtual pad on: Remote + Nunchuk merged for games"
                                     : "Wii virtual pad off: Dolphin can use it as \"Real Wii Remote\"");
+}
+
+static void toggle_wii_motion(void) {
+  cfg.wii_dsu = !cfg.wii_dsu;
+  config_save();
+  app_log(LOG_INFO, cfg.wii_dsu ? "Wii motion on: emulators can read it from UDP 127.0.0.1:%d"
+                                : "Wii motion off", DSU_PORT);
 }
 
 static void use_as_output(BtDevice *d) {
@@ -183,6 +191,7 @@ static void device_menu_cb(int idx, gpointer ud) {
   case A_PROFILE: profile_menu(d); break;
   case A_OUTPUT: use_as_output(d); break;
   case A_WIIPAD: toggle_wii_pad(); break;
+  case A_WIIMOTION: toggle_wii_motion(); break;
   case A_SERVICE: service_menu(d); break;
   case A_REPAIR: smart_repair(d); break;
   case A_REMOVE: confirm_remove(d); break;
@@ -212,6 +221,8 @@ static void device_menu(BtDevice *d) {
   }
   if (bz_is_wii(d))
     ctx_add(c, l, A_WIIPAD, NULL, cfg.wii_gamepad ? "Turn virtual pad off  (for Dolphin)" : "Turn virtual pad on");
+  if (bz_is_wii(d))
+    ctx_add(c, l, A_WIIMOTION, NULL, cfg.wii_dsu ? "Turn motion server off" : "Turn motion server on  (for emulators)");
   g_auto(GStrv) uuids = bz_strv(d->dev, "UUIDs");
   if (paired && uuids && *uuids)
     ctx_add(c, l, A_SERVICE, NULL, "Connect single profile…");
@@ -448,7 +459,8 @@ static void show_help(void) {
           "h  toggle A2DP ↔ headset profile    u  use as audio output\n"
           "s  scan on/off    a  adapter    o  settings    ⇥  filter    /  search\n"
           "J/K  scroll the details · mouse wheel scrolls details and events · scrollbars can be dragged\n"
-          "w  Wii virtual pad on/off (off for Dolphin's \"Real Wii Remote\")\n"          "Mouse: click selects, double-click connects, right-click opens the menu,\n"
+          "w  Wii virtual pad on/off (off for Dolphin's \"Real Wii Remote\")\n"
+          "e  Wii motion server on/off (emulators: UDP 127.0.0.1:26760, cemuhook/DSU)\n"          "Mouse: click selects, double-click connects, right-click opens the menu,\n"
           "wheel scrolls; header, footer and list title are clickable.\n"
           "Shift+drag selects text.\n"
           "\n"
@@ -598,6 +610,7 @@ static void handle_key(const ncinput *ni) {
   case 'a': adapter_menu(); return;
   case 'o': settings_menu(0); return;
   case 'w': toggle_wii_pad(); return;
+  case 'e': toggle_wii_motion(); return;
   case 'J': ui_scroll_details(1); return;
   case 'K': ui_scroll_details(-1); return;
   case NCKEY_TAB: ui_cycle_filter(); return;

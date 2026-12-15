@@ -2,6 +2,7 @@
 #include "app.h"
 #include "bluez.h"
 #include "config.h"
+#include "dsu.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <glib-unix.h>
@@ -118,8 +119,11 @@ static gboolean on_input(int fd, GIOCondition cond, gpointer data) {
     close_src(p, s);
     return G_SOURCE_REMOVE;
   }
-  for (ssize_t i = 0; i < n / (ssize_t)sizeof *evs; i++)
+  for (ssize_t i = 0; i < n / (ssize_t)sizeof *evs; i++) {
     translate(p, s, &evs[i]);
+    if (s == SRC_NUNCHUK) /* our grab hides its motion from the DSU server */
+      dsu_nunchuk_input(p->addr, &evs[i]);
+  }
   return G_SOURCE_CONTINUE;
 }
 
@@ -160,7 +164,7 @@ static int uinput_create(void) {
 }
 
 /* evdev node of the named input device under the Remote's HID device */
-static char *find_node(const char *hid, const char *name) {
+char *gamepad_find_node(const char *hid, const char *name) {
   g_autofree char *base = g_build_filename(hid, "input", NULL);
   g_autoptr(GDir) dir = g_dir_open(base, 0, NULL);
   const char *in;
@@ -180,7 +184,7 @@ static char *find_node(const char *hid, const char *name) {
 }
 
 static void open_src(Pad *p, const char *hid, int s) {
-  g_autofree char *node = find_node(hid, src_names[s]);
+  g_autofree char *node = gamepad_find_node(hid, src_names[s]);
   if (!node)
     return;
   int fd = open(node, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
@@ -215,7 +219,7 @@ static gboolean scan(gpointer data) {
       continue;
     Pad *p = g_hash_table_lookup(pads, d->address);
     if (!p) {
-      g_autofree char *remote = find_node(hid, src_names[SRC_REMOTE]);
+      g_autofree char *remote = gamepad_find_node(hid, src_names[SRC_REMOTE]);
       if (!remote) /* Balance Board, Pro Controller: nothing to merge */
         continue;
       int ui = uinput_create();

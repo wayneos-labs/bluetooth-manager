@@ -13,6 +13,7 @@ typedef struct {
   gboolean prefer_a2dp;
   gboolean hide_unnamed;
   gboolean wii_gamepad;
+  gboolean wii_dsu;
   char *transport; /* "auto", "bredr", "le" */
   GHashTable *favorites; /* address set */
 } Config;

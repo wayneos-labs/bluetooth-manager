@@ -11,6 +11,7 @@ Interactive terminal Bluetooth manager for Ubuntu. Talks to BlueZ directly over 
 - **Built-in pairing agent**: PIN, passkey and confirmation prompts appear in the UI.
 - **Adapter control**: power (with rfkill unblock), discoverable, pairable, rename, power-cycle reset, multiple adapters.
 - **Multiple adapters**: the list shows the devices of all adapters, each row tagged with its adapter (`hci1`), and scanning runs on every powered adapter. Pick one in the adapter menu (`a`) to show and scan only that one; "Show devices of all adapters" switches back. The header then reads "All adapters (3)" with how many are powered; power, rename and the other adapter actions apply to the adapter named in the adapter menu title.
+- **Wii Remote**: the virtual pad (`w`) merges Remote and Nunchuk into one gamepad "Nintendo Wii Remote" for games. The motion server (`e`) serves motion to emulators over the cemuhook/DSU protocol on UDP `127.0.0.1:26760` (yuzu family, Dolphin, Cemu, …): the Remote's accelerometer and MotionPlus gyro on slot 0, its Nunchuk on slot 1. The gyro offset recalibrates whenever the Remote lies still for a second. The Nunchuk has no gyro, so its pitch and roll rates are derived from its accelerometer (no yaw; shaking reads as a brief tilt). The details show the slots and whether an emulator is reading. Both work together.
 - **Detailed info**: RSSI with signal history, Tx power, battery, class, vendor, profiles/services, audio state.
 
 ## Requirements
@@ -55,6 +56,7 @@ Use a terminal of at least 72×20 with UTF-8 and true color for the intended loo
 | `f` | Toggle favorite (auto-reconnect) |
 | `h` / `u` | Toggle audio profile / use as audio output |
 | `s` | Scan on/off |
+| `w` / `e` | Wii virtual pad on/off / Wii motion server on/off |
 | `a` / `o` | Adapter menu / settings |
 | `Tab` / `/` / `Esc` | Cycle filter / search / clear search |
 | `?` / `q` | Help / quit |
@@ -108,6 +110,8 @@ Settings (`o`) are saved to `~/.config/bluetooth-manager/config.ini`:
 | Switch audio output to device on connect | on |
 | Force A2DP profile on connect | on |
 | Hide devices without a name | off |
+| Merge Wii Remote + Nunchuk into a virtual pad | on |
+| Wii motion for emulators (DSU, UDP 26760) | off |
 | Scan transport (auto / BR/EDR / LE) | auto |
 
 Favorites are stored in the same file under `[devices]`.

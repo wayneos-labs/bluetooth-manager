@@ -21,8 +21,9 @@ add_executable(bluetooth-manager
   src/info.c
   src/hci.c
   src/tray.c
-  src/gamepad.c)
-target_link_libraries(bluetooth-manager PRIVATE PkgConfig::DEPS)
+  src/gamepad.c
+  src/dsu.c)
+target_link_libraries(bluetooth-manager PRIVATE PkgConfig::DEPS m)
 target_compile_options(bluetooth-manager PRIVATE -Wall -Wextra)
 
 include(GNUInstallDirs)
