@@ -14,6 +14,7 @@
 #define COLOR_ADDR 0x6050
 #define COLOR_LEN 6
 #define REPLY_TIMEOUT_MS 1000
+#define SILENCE (G_USEC_PER_SEC * 3 / 2) /* connected controllers report every 15 ms */
 
 typedef enum { ST_IDLE, ST_PENDING, ST_DONE } State;
 
@@ -30,6 +31,29 @@ static GHashTable *ctls; /* addr -> Ctl, kept for the session: colours never cha
 static gboolean warned_access;
 static GHashTable *woken; /* addr -> HID device name of the connection that got 08 00 */
 static guint wake_id;
+
+/* A controller switched off by its sync button or going to sleep just stops
+ * sending; the link lingers 20 s until the supervision timeout, and until
+ * then a button press can't reconnect it. Watch its reports and drop the link. */
+typedef struct {
+  char *conn; /* HID device name of the watched connection */
+  int fd;
+  guint watch;
+  gint64 last; /* monotonic µs of the latest report */
+  gboolean dropped;
+} Link;
+
+static GHashTable *links; /* addr -> Link */
+
+static void link_free(gpointer data) {
+  Link *l = data;
+  if (l->watch)
+    g_source_remove(l->watch);
+  if (l->fd >= 0)
+    close(l->fd);
+  g_free(l->conn);
+  g_free(l);
+}
 
 gboolean switchctl_is(BtDevice *d) {
   g_autofree char *ma = bz_str(d->dev, "Modalias");
@@ -103,9 +127,48 @@ static int open_hidraw(const char *node) {
 /* Subcommand 0x08 00 ("shipment low power state" off): fast reconnect on and
  * sleep instead of power-off when disconnected. A Switch sends it after every
  * connection; measured: without it a Joy-Con never pages the PC again. */
+static gboolean on_report(int fd, GIOCondition cond, gpointer data) {
+  Link *l = data;
+  guint8 r[64];
+  ssize_t n = 0;
+  while ((cond & G_IO_IN) && (n = read(fd, r, sizeof r)) > 0)
+    l->last = g_get_monotonic_time();
+  if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR) || !(cond & G_IO_IN)) { /* device gone */
+    l->watch = 0;
+    close(l->fd);
+    l->fd = -1;
+    return G_SOURCE_REMOVE;
+  }
+  return G_SOURCE_CONTINUE;
+}
+
+static void watch_link(BtDevice *d, const char *conn) {
+  Link *l = g_hash_table_lookup(links, d->address);
+  if (!l || !g_str_equal(l->conn, conn)) {
+    g_autofree char *node = hidraw_node(d->address);
+    int fd = node ? open_hidraw(node) : -1;
+    if (fd < 0)
+      return;
+    l = g_new0(Link, 1);
+    l->conn = g_strdup(conn);
+    l->fd = fd;
+    l->last = g_get_monotonic_time();
+    l->watch = g_unix_fd_add(fd, G_IO_IN | G_IO_HUP | G_IO_ERR, on_report, l);
+    g_hash_table_replace(links, g_strdup(d->address), l);
+  }
+  if (!l->dropped && l->fd >= 0 && g_get_monotonic_time() - l->last > SILENCE) {
+    l->dropped = TRUE;
+    g_autofree char *name = bz_label(d);
+    app_log(LOG_INFO, "%s went to sleep: dropping the link so a button press reconnects it", name);
+    d->user_disconnect = TRUE; /* no auto-reconnect: it comes back by itself */
+    bz_dev_call(d, "Disconnect", NULL, 10000, NULL, NULL);
+  }
+}
+
 static gboolean wake_scan(gpointer data) {
   (void)data;
   g_autoptr(GPtrArray) devs = bz_devices();
+  g_autoptr(GHashTable) seen = g_hash_table_new(g_str_hash, g_str_equal);
   for (guint i = 0; i < devs->len; i++) {
     BtDevice *d = devs->pdata[i];
     if (!bz_bool(d->dev, "Connected") || !switchctl_is(d))
@@ -115,6 +178,8 @@ static gboolean wake_scan(gpointer data) {
     if (!inputs || !g_file_test(inputs, G_FILE_TEST_IS_DIR)) /* kernel driver still setting it up */
       continue;
     g_autofree char *conn = g_path_get_basename(hid); /* new name on every connection */
+    g_hash_table_add(seen, d->address);
+    watch_link(d, conn);
     if (g_strcmp0(g_hash_table_lookup(woken, d->address), conn) == 0)
       continue;
     g_autofree char *node = hidraw_node(d->address);
@@ -127,17 +192,26 @@ static gboolean wake_scan(gpointer data) {
     if (ok)
       g_hash_table_insert(woken, g_strdup(d->address), g_steal_pointer(&conn));
   }
+  GHashTableIter it;
+  gpointer addr;
+  g_hash_table_iter_init(&it, links);
+  while (g_hash_table_iter_next(&it, &addr, NULL))
+    if (!g_hash_table_contains(seen, addr))
+      g_hash_table_iter_remove(&it);
   return G_SOURCE_CONTINUE;
 }
 
 void switchctl_set_active(gboolean on) {
-  if (!woken)
+  if (!woken) {
     woken = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+    links = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, link_free);
+  }
   if (on && !wake_id) {
     wake_id = g_timeout_add_seconds(1, wake_scan, NULL);
   } else if (!on && wake_id) {
     g_source_remove(wake_id);
     wake_id = 0;
+    g_hash_table_remove_all(links);
   }
 }
 
