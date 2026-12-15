@@ -12,6 +12,7 @@ Interactive terminal Bluetooth manager for Ubuntu. Talks to BlueZ directly over 
 - **Adapter control**: power (with rfkill unblock), discoverable, pairable, rename, power-cycle reset, multiple adapters.
 - **Multiple adapters**: the list shows the devices of all adapters, each row tagged with its adapter (`hci1`), and scanning runs on every powered adapter. Pick one in the adapter menu (`a`) to show and scan only that one; "Show devices of all adapters" switches back. The header then reads "All adapters (3)" with how many are powered; power, rename and the other adapter actions apply to the adapter named in the adapter menu title.
 - **Wii Remote**: the virtual pad (`w`) merges Remote and Nunchuk into one gamepad "Nintendo Wii Remote (virtual pad)" for games. The motion server (`e`) serves motion to emulators over the cemuhook/DSU protocol on UDP `127.0.0.1:26760` (yuzu family, Dolphin, Cemu, …): the Remote's accelerometer and MotionPlus gyro on slot 0, its Nunchuk on slot 1. The gyro offset recalibrates whenever the Remote lies still for a second. The Nunchuk has no gyro, so its pitch and roll rates are derived from its accelerometer (no yaw; shaking reads as a brief tilt). The details show the slots and whether an emulator is reading. Both work together.
+- **Switch controllers** (Joy-Con L/R, Pro Controller): reconnect by pressing a button after they went to sleep (the app sends them what a Switch sends after every connection), battery level, and their colours read from the controller: body and buttons in the details, Ⓛ / Ⓡ / Ⓟ in the body colour in the list. Colours and reconnecting need the hidraw rule under Notes.
 - **Detailed info**: RSSI with signal history, Tx power, battery, class, vendor, profiles/services, audio state.
 
 ## Requirements
@@ -124,6 +125,15 @@ Events shown in the log pane are also written to `~/.local/state/bluetooth-manag
 - Devices sharing a name (e.g. two "Wireless Controller"s) are shown with the end of their address, like `Wireless Controller ·BB:0B`.
 - Gamepads, keyboards and mice only count as connected once the kernel has registered them as input devices (`/sys/bus/hid`), not just when the radio link is up. After pairing they are connected right away, because the link drops within about 2 s otherwise and controllers such as the DualShock 4 then discard the new pairing.
 - Renaming (`n`) sets the Bluetooth alias, which shows up in this app and in the Bluetooth settings. Other places such as Settings → Power use the kernel's device name, which is taken from the device's own name and can't be changed from here.
-- Battery levels come from BlueZ, or, for devices that report only to the kernel (e.g. PlayStation controllers), from `/sys/class/power_supply`.
+- Switch Joy-Cons connect like any gamepad, but emulators with their own Joy-Con driver (yuzu family, e.g. Lichii) also need their hidraw devices, which are root-only by default. The `steam-devices` rules cover only the Pro Controller. Give the logged-in user access with `/etc/udev/rules.d/60-nintendo-joycon.rules`:
+
+  ```
+  KERNEL=="hidraw*", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="2006|2007|200e", MODE="0660", TAG+="uaccess"
+  KERNEL=="hidraw*", KERNELS=="*057E:2006*", MODE="0660", TAG+="uaccess"
+  KERNEL=="hidraw*", KERNELS=="*057E:2007*", MODE="0660", TAG+="uaccess"
+  ```
+
+  Then run `sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=hidraw` (the first line covers USB and the charging grip, the others Bluetooth). The rule is also needed for reconnecting by button: after every connection the app sends the controller the same command a Switch does, without which a sleeping Joy-Con never reconnects and has to be paired again.
+- Battery levels come from BlueZ, or, for devices that report only to the kernel (e.g. PlayStation and Switch controllers), from `/sys/class/power_supply`. Switch controllers report only levels, shown as 100/75/50/25/5 %.
 - RSSI is only reported while scanning, so connected devices show no signal unless a scan is running.
 - A single `Esc` press is only processed together with the next key (a notcurses 3.0.7 limitation); use `q` or `←` to close menus instantly.

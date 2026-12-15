@@ -6,6 +6,7 @@
 #include "gamepad.h"
 #include "info.h"
 #include "smart.h"
+#include "switchctl.h"
 #include <stdarg.h>
 #include <string.h>
 
@@ -444,6 +445,9 @@ static void draw_device_row(int y, int x, int w, BtDevice *d, int idx, gboolean 
     g_autofree char *tag = g_str_equal(pad, "on") ? g_strdup("[pad]") : g_strdup_printf("[pad %s]", pad);
     put(y, x + 6 + nw, w - 6 - nw - right - adw - 1, pcol, tag);
   }
+  guint32 body, buttons;
+  if (switchctl_colors(d, &body, &buttons)) /* the controller's own colour */
+    put(y, x + 6 + nw, w - 6 - nw - right - adw - 1, body, switchctl_glyph(d));
 
   int rx = x + w - right;
   if (d->busy) {
@@ -548,6 +552,17 @@ static void kv(Cursor *c, const char *l, uint32_t col, const char *v) {
     return;
   int vx = label(c, l);
   put(c->y++, vx, c->w - 14, col, v);
+}
+
+/* a device's own colour: glyph in that colour, official name if known, hex */
+static void color_row(Cursor *c, const char *l, const char *glyph, guint32 rgb) {
+  if (!row_ok(c))
+    return;
+  int vx = label(c, l);
+  put(c->y, vx, 2, rgb, glyph);
+  const char *name = switchctl_color_name(rgb);
+  g_autofree char *v = name ? g_strdup_printf("%s · #%06X", name, rgb) : g_strdup_printf("#%06X", rgb);
+  put(c->y++, vx + 2, c->w - 16, C_TEXT, v);
 }
 
 /* DSU motion server rows of a Wii device's details */
@@ -723,6 +738,11 @@ static void draw_details(int y, int x, int h, int w) {
     for (int i = 0; i < 10; i++)
       put(c.y, vx + i, 1, i < (pct + 5) / 10 ? batt_color(pct) : C_BORDER, "━");
     putf(c.y++, vx + 11, 6, batt_color(pct), "%d%%", pct);
+  }
+  guint32 body, buttons;
+  if (switchctl_colors(d, &body, &buttons)) {
+    color_row(&c, "Color", switchctl_glyph(d), body);
+    color_row(&c, "Buttons", switchctl_glyph(d), buttons);
   }
 
   if (bz_is_wii(d)) {
