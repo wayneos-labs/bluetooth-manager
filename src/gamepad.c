@@ -154,7 +154,7 @@ static int uinput_create(void) {
   /* No vendor/product: SDL then uses our name and its generic mapping; the
    * real Wii ids would pull in database entries for the raw kernel layout. */
   struct uinput_setup us = {.id = {.bustype = BUS_VIRTUAL, .version = 1}};
-  g_strlcpy(us.name, "Nintendo Wii Remote", sizeof us.name);
+  g_strlcpy(us.name, GAMEPAD_NAME, sizeof us.name);
   if (ioctl(fd, UI_DEV_SETUP, &us) < 0 || ioctl(fd, UI_DEV_CREATE) < 0) {
     app_log(LOG_ERR, "Wii gamepad: creating the virtual pad failed: %s", g_strerror(errno));
     close(fd);

@@ -737,7 +737,7 @@ static void draw_details(int y, int x, int h, int w) {
     uint32_t pcol;
     const char *pad = wii_pad_state(d, &pcol);
     if (pad) {
-      g_autofree char *v = g_str_equal(pad, "on") ? g_strdup("● on · \"Nintendo Wii Remote\" (w: off)")
+      g_autofree char *v = g_str_equal(pad, "on") ? g_strdup("● on · \"" GAMEPAD_NAME "\" (w: off)")
                          : g_str_equal(pad, "off") ? g_strdup("○ off (w: on)")
                          : g_strdup_printf("○ %s", pad);
       kv(&c, "Virtual pad", pcol, v);
