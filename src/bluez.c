@@ -352,8 +352,27 @@ gboolean bz_has_name(BtDevice *d) {
   return v != NULL;
 }
 
-/* Some HID devices (e.g. PlayStation controllers) report their battery only
- * to the kernel: /sys/class/power_supply/<driver prefix>-<address>[-battery] */
+/* percent of a kernel power supply; drivers that only know levels (Switch
+ * controllers) get the middle of the level's range */
+static int supply_percent(const char *dir) {
+  g_autofree char *cap = g_build_filename(dir, "capacity", NULL);
+  g_autofree char *lvl = g_build_filename(dir, "capacity_level", NULL);
+  g_autofree char *text = NULL;
+  if (g_file_get_contents(cap, &text, NULL, NULL))
+    return CLAMP(atoi(text), 0, 100);
+  if (!g_file_get_contents(lvl, &text, NULL, NULL))
+    return -1;
+  static const struct { const char *level; int pct; } levels[] = {
+    {"Full", 100}, {"High", 75}, {"Normal", 50}, {"Low", 25}, {"Critical", 5}};
+  for (guint i = 0; i < G_N_ELEMENTS(levels); i++)
+    if (g_str_has_prefix(text, levels[i].level))
+      return levels[i].pct;
+  return -1;
+}
+
+/* Some HID devices (e.g. PlayStation, Switch controllers) report their battery
+ * only to the kernel: /sys/class/power_supply/<driver prefix>-<address>[-battery],
+ * or named after the HID device and found under its sysfs dir */
 static int kernel_battery(BtDevice *d) {
   g_autofree char *mac = g_ascii_strdown(d->address, -1);
   g_autoptr(GDir) dir = g_dir_open("/sys/class/power_supply", 0, NULL);
@@ -361,10 +380,19 @@ static int kernel_battery(BtDevice *d) {
   while (dir && (e = g_dir_read_name(dir))) {
     if (!strstr(e, mac))
       continue;
-    g_autofree char *path = g_build_filename("/sys/class/power_supply", e, "capacity", NULL);
-    g_autofree char *text = NULL;
-    if (g_file_get_contents(path, &text, NULL, NULL))
-      return CLAMP(atoi(text), 0, 100);
+    g_autofree char *path = g_build_filename("/sys/class/power_supply", e, NULL);
+    int pct = supply_percent(path);
+    if (pct >= 0)
+      return pct;
+  }
+  g_autofree char *hid = bz_hid_dir(d->address);
+  g_autofree char *sup = hid ? g_build_filename(hid, "power_supply", NULL) : NULL;
+  g_autoptr(GDir) hdir = sup ? g_dir_open(sup, 0, NULL) : NULL;
+  while (hdir && (e = g_dir_read_name(hdir))) {
+    g_autofree char *path = g_build_filename(sup, e, NULL);
+    int pct = supply_percent(path);
+    if (pct >= 0)
+      return pct;
   }
   return -1;
 }
