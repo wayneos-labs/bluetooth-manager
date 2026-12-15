@@ -435,6 +435,14 @@ static void draw_device_row(int y, int x, int w, BtDevice *d, int idx, gboolean 
     put(y, x + w - right - adw - 1, adw, C_DIM, ad_base);
   else
     adw = 0;
+  guint32 body, buttons;
+  gboolean colored = switchctl_colors(d, &body, &buttons);
+  if (colored) { /* the coloured Ⓛ / Ⓡ below replaces the name's " (L)" / " (R)" */
+    const char *g = switchctl_glyph(d);
+    const char *side = g_str_equal(g, "Ⓛ") ? " (L)" : g_str_equal(g, "Ⓡ") ? " (R)" : NULL;
+    if (side && g_str_has_suffix(name, side))
+      name[strlen(name) - strlen(side)] = '\0';
+  }
   bold(conn);
   uint32_t ncol = blocked ? C_RED : conn ? C_TEXT : (paired || have_rssi) ? C_TEXT : C_DIM;
   int nw = put(y, x + 5, w - 5 - right - adw - 1, ncol, name);
@@ -445,8 +453,7 @@ static void draw_device_row(int y, int x, int w, BtDevice *d, int idx, gboolean 
     g_autofree char *tag = g_str_equal(pad, "on") ? g_strdup("[pad]") : g_strdup_printf("[pad %s]", pad);
     put(y, x + 6 + nw, w - 6 - nw - right - adw - 1, pcol, tag);
   }
-  guint32 body, buttons;
-  if (switchctl_colors(d, &body, &buttons)) /* the controller's own colour */
+  if (colored) /* the controller's own colour */
     put(y, x + 6 + nw, w - 6 - nw - right - adw - 1, body, switchctl_glyph(d));
 
   int rx = x + w - right;
