@@ -15,6 +15,16 @@ Interactive terminal Bluetooth manager for Ubuntu. Talks to BlueZ directly over 
 - **Switch controllers** (Joy-Con L/R, Pro Controller): reconnect by pressing a button after they went to sleep (the app sends them what a Switch sends after every connection), battery level, and their colours read from the controller: body and buttons in the details, "Joy-Con Ⓛ" / "Joy-Con Ⓡ" / "Pro Controller Ⓟ" in the list, the side letter in the body colour. Colours and reconnecting need the hidraw rule under Notes.
 - **Detailed info**: RSSI with signal history, Tx power, battery, class, vendor, profiles/services, audio state.
 
+## Install a release
+
+Ubuntu 24.04: download the `.deb` from [Releases](https://github.com/wayneos-labs/bluetooth-manager/releases) and install it with apt, which also installs the required packages:
+
+```sh
+sudo apt install ./bluetooth-manager_*_amd64.deb
+```
+
+Each release also has a `.tar.gz` for `/usr/local` (`sudo tar -xzf bluetooth-manager-*-ubuntu24.04-amd64.tar.gz -C /usr/local`). It installs no dependencies.
+
 ## Requirements
 
 Ubuntu 24.04 (or similar) with BlueZ 5.x and PipeWire (pipewire-pulse) or PulseAudio.
