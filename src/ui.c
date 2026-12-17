@@ -824,6 +824,7 @@ static void draw_header(int width) {
   bold(TRUE);
   int x = put(0, 1, cols, C_BLUE, " ᛒ Bluetooth Manager ") + 1;
   bold(FALSE);
+  x += put(0, x, cols - x, C_DIM, "v" APP_VERSION " ");
   BtAdapter *a = bz_adapter();
   if (!a) {
     put(0, x + 1, cols - x, C_RED, "no adapter");

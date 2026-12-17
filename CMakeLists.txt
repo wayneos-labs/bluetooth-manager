@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
-project(bluetooth-manager C)
+project(bluetooth-manager VERSION 0.1.0 LANGUAGES C)
+set(APP_VERSION "${PROJECT_VERSION}-alpha")
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -25,6 +26,7 @@ add_executable(bluetooth-manager
   src/dsu.c
   src/switchctl.c)
 target_link_libraries(bluetooth-manager PRIVATE PkgConfig::DEPS m)
+target_compile_definitions(bluetooth-manager PRIVATE APP_VERSION="${APP_VERSION}")
 target_compile_options(bluetooth-manager PRIVATE -Wall -Wextra)
 
 include(GNUInstallDirs)
