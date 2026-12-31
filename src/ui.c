@@ -30,7 +30,7 @@
 static struct notcurses *nc;
 static struct ncplane *P;
 
-static char *sel_addr;
+static char *sel_path; /* not the address: several adapters can list the same device */
 static int sel_idx;
 static int scroll;
 static int filter;
@@ -81,7 +81,7 @@ static Scroll scrolls[N_SC] = {[SC_LOG] = {.follow = TRUE}};
 static Scroll *sb_drag; /* scrollbar being dragged */
 /* details content is drawn with a row offset, clipped to the visible rows */
 static int clip_top = G_MININT, clip_bot = G_MAXINT, y_shift;
-static char *det_addr;
+static char *det_path;
 static gboolean have_hover;
 static gboolean button_down;
 static int last_click_row = -1;
@@ -263,7 +263,9 @@ static gint dev_cmp(gconstpointer a, gconstpointer b) {
     return sy > sx ? 1 : -1;
   g_autofree char *nx = bz_name(x), *ny = bz_name(y);
   int c = g_ascii_strcasecmp(nx, ny);
-  return c ? c : strcmp(x->address, y->address);
+  if (!c)
+    c = strcmp(x->address, y->address);
+  return c ? c : strcmp(x->path, y->path);
 }
 
 static gboolean visible_dev(BtDevice *d) {
@@ -299,21 +301,21 @@ static GPtrArray *visible(void) {
 }
 
 static int find_sel(GPtrArray *list) {
-  for (guint i = 0; sel_addr && i < list->len; i++)
-    if (g_str_equal(((BtDevice *)list->pdata[i])->address, sel_addr))
+  for (guint i = 0; sel_path && i < list->len; i++)
+    if (g_str_equal(((BtDevice *)list->pdata[i])->path, sel_path))
       return i;
   return -1;
 }
 
 static void select_idx(GPtrArray *list, int idx) {
   if (!list->len) {
-    g_clear_pointer(&sel_addr, g_free);
+    g_clear_pointer(&sel_path, g_free);
     sel_idx = 0;
     return;
   }
   idx = CLAMP(idx, 0, (int)list->len - 1);
-  g_free(sel_addr);
-  sel_addr = g_strdup(((BtDevice *)list->pdata[idx])->address);
+  g_free(sel_path);
+  sel_path = g_strdup(((BtDevice *)list->pdata[idx])->path);
   sel_idx = idx;
 }
 
@@ -624,9 +626,9 @@ static void draw_details(int y, int x, int h, int w) {
     return;
   }
   Scroll *s = &scrolls[SC_DETAILS];
-  if (g_strcmp0(det_addr, d->address) != 0) { /* new selection starts at the top */
-    g_free(det_addr);
-    det_addr = g_strdup(d->address);
+  if (g_strcmp0(det_path, d->path) != 0) { /* new selection starts at the top */
+    g_free(det_path);
+    det_path = g_strdup(d->path);
     s->top = 0;
   }
   s->y = y + 1, s->x = x, s->w = w, s->bar_x = x + w - 1, s->view = h - 2;

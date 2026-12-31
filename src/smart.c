@@ -12,7 +12,7 @@ typedef enum { ST_START, ST_WAIT_SEEN, ST_WAIT_NAME, ST_PAIR, ST_TRUST, ST_WAIT_
 typedef enum { OP_FULL, OP_PAIR, OP_CONNECT } OpKind;
 
 typedef struct {
-  char *addr;
+  char *path;           /* survives re-pairing; the address may exist on several adapters */
   char *name;
   OpKind kind;
   Stage st;
@@ -34,8 +34,8 @@ typedef struct {
   guint timer;
 } Recon;
 
-static GHashTable *ops;       /* addr -> Op */
-static GHashTable *recon;     /* addr -> Recon */
+static GHashTable *ops;       /* device path -> Op */
+static GHashTable *recon;     /* device path -> Recon */
 static GHashTable *low_batt;  /* addr set, warned once */
 static gboolean scan_wanted;
 static gboolean started;
@@ -52,7 +52,7 @@ static char *addr_name(const char *addr) {
 static void op_free(Op *op) {
   if (op->timer)
     g_source_remove(op->timer);
-  g_free(op->addr);
+  g_free(op->path);
   g_free(op->name);
   g_free(op);
 }
@@ -163,10 +163,22 @@ void smart_set_paused(gboolean p) {
   switchctl_set_active(!p);
 }
 
+/* the same device on another adapter is connected, busy or was disconnected by the user */
+static gboolean used_elsewhere(BtDevice *d) {
+  g_autoptr(GPtrArray) list = bz_devices();
+  for (guint i = 0; i < list->len; i++) {
+    BtDevice *o = list->pdata[i];
+    if (o != d && g_str_equal(o->address, d->address) &&
+        (bz_bool(o->dev, "Connected") || o->user_disconnect || g_hash_table_contains(ops, o->path)))
+      return TRUE;
+  }
+  return FALSE;
+}
+
 static gboolean can_auto(BtDevice *d) {
   return !paused && cfg.auto_reconnect && config_is_fav(d->address) && !d->user_disconnect &&
          bz_bool(d->dev, "Paired") && !bz_bool(d->dev, "Connected") && !bz_bool(d->dev, "Blocked") &&
-         !g_hash_table_contains(ops, d->address);
+         !g_hash_table_contains(ops, d->path) && !used_elsewhere(d);
 }
 
 static Recon *recon_get(const char *addr) {
@@ -218,7 +230,7 @@ static void reconnect_favorites(void) {
   for (guint i = 0; i < list->len; i++) {
     BtDevice *d = list->pdata[i];
     if (can_auto(d))
-      recon_schedule(d->address, delay++);
+      recon_schedule(d->path, delay++);
   }
 }
 
@@ -231,23 +243,23 @@ gboolean smart_is_audio(BtDevice *d) {
 }
 
 typedef struct {
-  char *addr;
+  char *path;
   int tries;
   gboolean profile_done;
 } AudioJob;
 
 static void audio_job_free(AudioJob *j) {
-  g_free(j->addr);
+  g_free(j->path);
   g_free(j);
 }
 
 static gboolean audio_tick(gpointer data) {
   AudioJob *j = data;
-  BtDevice *d = bz_find(j->addr);
+  BtDevice *d = bz_find(j->path);
   if (!d || !bz_bool(d->dev, "Connected"))
     return G_SOURCE_REMOVE;
 
-  AudioInfo *info = audio_query(j->addr);
+  AudioInfo *info = audio_query(d->address);
   gboolean again = FALSE;
   g_autofree char *name = bz_label(d);
 
@@ -258,7 +270,7 @@ static gboolean audio_tick(gpointer data) {
     const AudioProfile *p = audio_find_profile(info, "a2dp");
     if (p && !(info->active && g_str_has_prefix(info->active, "a2dp"))) {
       g_autoptr(GError) err = NULL;
-      if (audio_set_profile(j->addr, p->name, &err))
+      if (audio_set_profile(d->address, p->name, &err))
         app_log(LOG_OK, "%s: switched to %s", name, p->desc);
       else
         app_log(LOG_WARN, "%s: profile switch failed: %s", name, err->message);
@@ -268,7 +280,7 @@ static gboolean audio_tick(gpointer data) {
     again = ++j->tries < 15;
   } else if (cfg.auto_audio && !info->is_default) {
     g_autoptr(GError) err = NULL;
-    if (audio_make_default(j->addr, &err))
+    if (audio_make_default(d->address, &err))
       app_log(LOG_OK, "Audio output → %s (%s)", name, audio_profile_desc(info, info->active));
     else
       app_log(LOG_WARN, "%s: could not set as output: %s", name, err->message);
@@ -278,11 +290,11 @@ static gboolean audio_tick(gpointer data) {
   return again ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
 }
 
-static void audio_setup(const char *addr) {
+static void audio_setup(const char *path) {
   if (!cfg.auto_audio && !cfg.prefer_a2dp)
     return;
   AudioJob *j = g_new0(AudioJob, 1);
-  j->addr = g_strdup(addr);
+  j->path = g_strdup(path);
   g_timeout_add_full(G_PRIORITY_DEFAULT, 700, audio_tick, j, (GDestroyNotify)audio_job_free);
 }
 
@@ -290,21 +302,21 @@ static void audio_setup(const char *addr) {
 
 static Op *op_new(BtDevice *d, OpKind kind, gboolean quiet) {
   Op *op = g_new0(Op, 1);
-  op->addr = g_strdup(d->address);
+  op->path = g_strdup(d->path);
   op->name = bz_label(d);
   op->kind = kind;
   op->quiet = quiet;
-  g_hash_table_insert(ops, op->addr, op);
+  g_hash_table_insert(ops, op->path, op);
   return op;
 }
 
 static void op_finish(Op *op, gboolean ok, const char *msg) {
-  BtDevice *d = bz_find(op->addr);
+  BtDevice *d = bz_find(op->path);
   if (d)
     bz_set_busy(d, NULL);
   if (msg)
     app_log(ok ? LOG_OK : op->quiet ? LOG_INFO : LOG_ERR, "%s: %s", op->name, msg);
-  g_autofree char *addr = g_strdup(op->addr);
+  g_autofree char *addr = g_strdup(op->path);
   gboolean quiet = op->quiet;
   g_hash_table_remove(ops, addr);
   if (ok)
@@ -330,7 +342,7 @@ static void op_later(Op *op, guint ms) {
 static gboolean wait_timeout(gpointer data) {
   Op *op = data;
   op->timer = 0;
-  if (!bz_find(op->addr)) {
+  if (!bz_find(op->path)) {
     op_finish(op, FALSE, "device not found — put it in pairing mode and try again");
     return G_SOURCE_REMOVE;
   }
@@ -369,7 +381,7 @@ static void removed_done(const char *addr, GError *e, gpointer ud) {
 }
 
 static void do_repair(Op *op, const char *why) {
-  BtDevice *d = bz_find(op->addr);
+  BtDevice *d = bz_find(op->path);
   if (!d) {
     op_finish(op, FALSE, "device vanished");
     return;
@@ -449,7 +461,8 @@ static gboolean hid_ready(const char *addr) {
 
 static gboolean hid_poll(gpointer data) {
   Op *op = data;
-  if (hid_ready(op->addr)) {
+  BtDevice *d = bz_find(op->path);
+  if (d && hid_ready(d->address)) {
     op->timer = 0;
     op_finish(op, TRUE, "connected · input ready");
     return G_SOURCE_REMOVE;
@@ -503,7 +516,7 @@ static void connect_done(const char *addr, GError *e, gpointer ud) {
 }
 
 static void step(Op *op) {
-  BtDevice *d = bz_find(op->addr);
+  BtDevice *d = bz_find(op->path);
   BtAdapter *a = d ? bz_dev_adapter(d) : bz_adapter();
   if (!a) {
     op_finish(op, FALSE, "no Bluetooth adapter");
@@ -564,7 +577,7 @@ static void step(Op *op) {
   if (paired && cfg.auto_trust && !op->skip_trust && !bz_bool(d->dev, "Trusted")) {
     op->st = ST_TRUST;
     bz_set_busy(d, "Trusting");
-    bz_set(d->path, BZ_DEVICE, "Trusted", g_variant_new_boolean(TRUE), d->address, trust_done, NULL);
+    bz_set(d->path, BZ_DEVICE, "Trusted", g_variant_new_boolean(TRUE), d->path, trust_done, NULL);
     return;
   }
   if (op->kind == OP_PAIR) {
@@ -610,18 +623,18 @@ static void step(Op *op) {
 }
 
 static void start(BtDevice *d, OpKind kind) {
-  if (g_hash_table_contains(ops, d->address)) {
+  if (g_hash_table_contains(ops, d->path)) {
     g_autofree char *name = bz_label(d);
     app_log(LOG_WARN, "%s is busy (%s)", name, d->busy ? d->busy : "…");
     return;
   }
   d->user_disconnect = FALSE;
-  recon_reset(d->address);
+  recon_reset(d->path);
   step(op_new(d, kind, FALSE));
 }
 
 static void auto_connect(BtDevice *d) {
-  Recon *r = recon_get(d->address);
+  Recon *r = recon_get(d->path);
   r->last = g_get_monotonic_time();
   g_autofree char *name = bz_label(d);
   app_log(LOG_INFO, "Auto-reconnecting %s…", name);
@@ -633,19 +646,19 @@ void smart_connect_only(BtDevice *d) { start(d, OP_CONNECT); }
 void smart_pair(BtDevice *d) { start(d, OP_PAIR); }
 
 void smart_repair(BtDevice *d) {
-  if (g_hash_table_contains(ops, d->address)) {
+  if (g_hash_table_contains(ops, d->path)) {
     app_log(LOG_WARN, "Device is busy");
     return;
   }
   d->user_disconnect = FALSE;
-  recon_reset(d->address);
+  recon_reset(d->path);
   do_repair(op_new(d, OP_FULL, FALSE), "re-pair requested");
 }
 
 void smart_disconnect(BtDevice *d) {
   g_autofree char *name = bz_label(d);
   d->user_disconnect = TRUE;
-  recon_reset(d->address);
+  recon_reset(d->path);
   app_log(LOG_INFO, "Disconnecting %s…", name);
   bz_dev_call(d, "Disconnect", NULL, 10000, simple_done, "Disconnect");
 }
@@ -653,27 +666,27 @@ void smart_disconnect(BtDevice *d) {
 void smart_remove(BtDevice *d) {
   g_autofree char *name = bz_label(d);
   d->user_disconnect = TRUE;
-  recon_reset(d->address);
+  recon_reset(d->path);
   app_log(LOG_INFO, "Removing %s…", name);
   bz_remove(d, simple_done, "Remove");
 }
 
 void smart_toggle_trust(BtDevice *d) {
   bz_set(d->path, BZ_DEVICE, "Trusted", g_variant_new_boolean(!bz_bool(d->dev, "Trusted")),
-         d->address, simple_done, "Trust toggle for");
+         d->path, simple_done, "Trust toggle for");
 }
 
 void smart_toggle_block(BtDevice *d) {
   bz_set(d->path, BZ_DEVICE, "Blocked", g_variant_new_boolean(!bz_bool(d->dev, "Blocked")),
-         d->address, simple_done, "Block toggle for");
+         d->path, simple_done, "Block toggle for");
 }
 
-gboolean smart_is_busy(const char *addr) {
-  return g_hash_table_contains(ops, addr);
+gboolean smart_is_busy(const char *path) {
+  return g_hash_table_contains(ops, path);
 }
 
-gboolean smart_is_pairing(const char *addr) {
-  Op *op = g_hash_table_lookup(ops, addr);
+gboolean smart_is_pairing(const char *path) {
+  Op *op = g_hash_table_lookup(ops, path);
   return op && op->st == ST_PAIR;
 }
 
@@ -727,7 +740,7 @@ void smart_event(BtDevice *d, const char *prop, GVariant *val) {
     on_adapter_event(prop, val);
     return;
   }
-  Op *op = g_hash_table_lookup(ops, d->address);
+  Op *op = g_hash_table_lookup(ops, d->path);
   gboolean added = g_str_equal(prop, "+added");
   gboolean rssi = g_str_equal(prop, "RSSI") && val;
 
@@ -744,7 +757,7 @@ void smart_event(BtDevice *d, const char *prop, GVariant *val) {
   if (paused)
     return;
   if (rssi && !op && can_auto(d)) {
-    Recon *r = recon_get(d->address);
+    Recon *r = recon_get(d->path);
     if (!r->timer && g_get_monotonic_time() - r->last > 30 * G_USEC_PER_SEC) {
       r->attempts = 0; /* seen again: fresh backoff */
       auto_connect(d);
@@ -762,7 +775,7 @@ void smart_event(BtDevice *d, const char *prop, GVariant *val) {
         app_log(LOG_OK, "%s paired", name);
         if (cfg.auto_trust && !bz_bool(d->dev, "Trusted")) {
           app_log(LOG_INFO, "%s: auto-trusting", name);
-          bz_set(d->path, BZ_DEVICE, "Trusted", g_variant_new_boolean(TRUE), d->address, simple_done, "Trust");
+          bz_set(d->path, BZ_DEVICE, "Trusted", g_variant_new_boolean(TRUE), d->path, simple_done, "Trust");
         }
       }
     } else {
@@ -776,14 +789,14 @@ void smart_event(BtDevice *d, const char *prop, GVariant *val) {
       else
         app_log(LOG_OK, "%s connected", name);
       d->user_disconnect = FALSE;
-      recon_reset(d->address);
+      recon_reset(d->path);
       if (smart_is_audio(d))
-        audio_setup(d->address);
+        audio_setup(d->path);
     } else {
       app_log(d->user_disconnect ? LOG_INFO : LOG_WARN, "%s disconnected", name);
       if (can_auto(d)) {
         app_log(LOG_INFO, "%s: link lost, auto-reconnect in 3 s", name);
-        recon_schedule(d->address, 3);
+        recon_schedule(d->path, 3);
       }
     }
   } else if (g_str_equal(prop, "Blocked")) {

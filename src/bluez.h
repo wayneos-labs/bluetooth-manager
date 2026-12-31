@@ -30,7 +30,7 @@ typedef struct {
 /* d == NULL: adapter event. prop "+added"/"+removed" for device lifecycle.
  * val is NULL when the property was invalidated. */
 typedef void (*BzEventFn)(BtDevice *d, const char *prop, GVariant *val);
-typedef void (*BzDone)(const char *addr, GError *err, gpointer ud);
+typedef void (*BzDone)(const char *id, GError *err, gpointer ud);
 
 gboolean bz_init(BzEventFn handler, GError **err);
 GDBusConnection *bz_conn(void);
@@ -42,7 +42,7 @@ void bz_show_all(void);            /* list devices of every adapter (default) */
 gboolean bz_showing_all(void);
 BtAdapter *bz_dev_adapter(BtDevice *d);
 GPtrArray *bz_devices(void);   /* new array (not owning) for the shown adapter(s) */
-BtDevice *bz_find(const char *addr);
+BtDevice *bz_find(const char *id); /* object path (exact) or address (any adapter) */
 
 /* Cached property getters. NULL proxy is allowed. */
 char *bz_str(GDBusProxy *p, const char *prop);

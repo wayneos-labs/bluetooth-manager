@@ -87,7 +87,7 @@ static BtDevice *dev_by_path(const char *path) {
 /* ---------- generic action menu context ---------- */
 
 typedef struct {
-  char *addr;
+  char *addr;      /* device path or address, see bz_find() */
   GArray *acts;    /* int action ids, parallel to the menu items */
   GPtrArray *args; /* optional string per item (profile name, uuid, ...) */
 } MenuCtx;
@@ -200,7 +200,7 @@ static void device_menu_cb(int idx, gpointer ud) {
 
 static void device_menu(BtDevice *d) {
   gboolean conn = bz_bool(d->dev, "Connected"), paired = bz_bool(d->dev, "Paired");
-  MenuCtx *c = ctx_new(d->address);
+  MenuCtx *c = ctx_new(d->path);
   GPtrArray *l = g_ptr_array_new();
   if (!conn) {
     ctx_add(c, l, A_SMART, NULL, "Smart connect  (pair → trust → connect)");
@@ -243,7 +243,7 @@ static void confirm_remove(BtDevice *d) {
   g_autofree char *name = bz_label(d);
   g_autofree char *text = g_strdup_printf("%s will be unpaired and forgotten.", name);
   char *items[] = {"Remove", "Cancel", NULL};
-  ui_menu("Remove device?", text, items, 1, NULL, remove_cb, g_strdup(d->address), g_free);
+  ui_menu("Remove device?", text, items, 1, NULL, remove_cb, g_strdup(d->path), g_free);
 }
 
 static void rename_cb(const char *text, gpointer ud) {
@@ -256,7 +256,7 @@ static void rename_cb(const char *text, gpointer ud) {
 static void rename_device(BtDevice *d) {
   g_autofree char *alias = bz_name(d);
   ui_prompt("Rename device", "New name (empty = reset to the device's own name):", alias, FALSE, NULL,
-            rename_cb, g_strdup(d->address), g_free);
+            rename_cb, g_strdup(d->path), g_free);
 }
 
 static void profile_cb(int idx, gpointer ud) {
@@ -304,7 +304,7 @@ static void service_cb(int idx, gpointer ud) {
 
 static void service_menu(BtDevice *d) {
   g_auto(GStrv) uuids = bz_strv(d->dev, "UUIDs");
-  MenuCtx *c = ctx_new(d->address);
+  MenuCtx *c = ctx_new(d->path);
   GPtrArray *l = g_ptr_array_new();
   for (char **u = uuids; u && *u; u++) {
     const char *n = info_uuid_name(*u);
@@ -515,7 +515,7 @@ static void agent_passkey_cb(const char *text, gpointer ud) {
 static void agent_handler(AgentReq *req) {
   BtDevice *d = dev_by_path(req->device);
   g_autofree char *name = d ? bz_label(d) : g_strdup(req->device ? req->device : "device");
-  gboolean ours = d && smart_is_pairing(d->address);
+  gboolean ours = d && smart_is_pairing(d->path);
   g_autofree char *text = NULL;
   static const char *kinds[] = {"PIN request", "passkey request", "passkey confirmation", "pairing authorization",
                                 "service authorization", "display PIN", "display passkey", "cancel/release"};
@@ -563,7 +563,7 @@ static void agent_handler(AgentReq *req) {
     /* Input devices open their HID channel within milliseconds of pairing,
      * before trust is set, and give up if nobody answers. Accept it while
      * our own pair/connect operation for this device is running. */
-    if (d && (bz_bool(d->dev, "Trusted") || (cfg.auto_accept && smart_is_busy(d->address)))) {
+    if (d && (bz_bool(d->dev, "Trusted") || (cfg.auto_accept && smart_is_busy(d->path)))) {
       app_log(LOG_OK, "Agent: %s auto-accepted (%s)", svc ? svc : req->uuid,
               bz_bool(d->dev, "Trusted") ? "trusted" : "own pairing in progress");
       agent_reply_ok(req);

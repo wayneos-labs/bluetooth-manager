@@ -263,15 +263,17 @@ GPtrArray *bz_devices(void) {
 }
 
 /* A device known to several adapters: prefer the one on the current adapter. */
-BtDevice *bz_find(const char *addr) {
-  if (!addr)
+BtDevice *bz_find(const char *id) {
+  if (!id)
     return NULL;
   g_autoptr(GPtrArray) list = bz_devices();
   BtAdapter *a = bz_adapter();
   BtDevice *found = NULL;
   for (guint i = 0; i < list->len; i++) {
     BtDevice *d = list->pdata[i];
-    if (g_ascii_strcasecmp(d->address, addr) == 0) {
+    if (g_str_equal(d->path, id))
+      return d;
+    if (g_ascii_strcasecmp(d->address, id) == 0) {
       if (on_adapter(d, a))
         return d;
       if (!found)
@@ -528,7 +530,7 @@ void bz_call(const char *path, const char *iface, const char *method, GVariant *
 }
 
 void bz_dev_call(BtDevice *d, const char *method, GVariant *args, int timeout_ms, BzDone cb, gpointer ud) {
-  bz_call(d->path, BZ_DEVICE, method, args, timeout_ms, d->address, cb, ud);
+  bz_call(d->path, BZ_DEVICE, method, args, timeout_ms, d->path, cb, ud);
 }
 
 void bz_set(const char *path, const char *iface, const char *prop, GVariant *v,
@@ -542,7 +544,7 @@ void bz_remove(BtDevice *d, BzDone cb, gpointer ud) {
   if (!adapter)
     adapter = g_path_get_dirname(d->path);
   bz_call(adapter, BZ_ADAPTER, "RemoveDevice", g_variant_new("(o)", d->path), 10000,
-          d->address, cb, ud);
+          d->path, cb, ud);
 }
 
 static void discovery_done(const char *addr, GError *e, gpointer ud) {

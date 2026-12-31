@@ -21,6 +21,6 @@ void smart_power(gboolean on);
 void smart_toggle_scan(void);
 void smart_set_scan(gboolean on);
 
-gboolean smart_is_pairing(const char *addr);
-gboolean smart_is_busy(const char *addr);     /* an operation of ours is running */
+gboolean smart_is_pairing(const char *path);
+gboolean smart_is_busy(const char *path);     /* an operation of ours is running */
 gboolean smart_is_audio(BtDevice *d);
