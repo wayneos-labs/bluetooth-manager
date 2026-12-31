@@ -20,6 +20,7 @@ add_executable(bluetooth-manager
   src/ui.c
   src/config.c
   src/info.c
+  src/identify.c
   src/hci.c
   src/tray.c
   src/gamepad.c

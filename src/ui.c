@@ -1011,7 +1011,9 @@ static void draw_modal(Modal *m, int rows, int cols) {
   box(y, x, h, w, C_BLUE, C_SURF, title, C_BLUE);
   bg(C_SURF);
   int yy = y + 2;
-  for (guint i = 0; i < lines->len && yy < y + h - 2; i++)
+  /* a text too long for the screen is cut, the items stay reachable */
+  int text_end = y + h - 2 - (items ? MIN(items, 3) + 1 : 0);
+  for (guint i = 0; i < lines->len && yy < text_end; i++)
     put(yy++, x + 3, w - 6, C_TEXT, lines->pdata[i]);
   if (lines->len && (items || m->kind == M_PROMPT))
     yy++;

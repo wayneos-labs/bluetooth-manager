@@ -4,6 +4,7 @@
 #define BZ_DEVICE  "org.bluez.Device1"
 #define BZ_ADAPTER "org.bluez.Adapter1"
 #define BZ_BATTERY "org.bluez.Battery1"
+#define BZ_GATT_CHAR "org.bluez.GattCharacteristic1"
 
 #define RSSI_HIST 48
 
@@ -62,6 +63,7 @@ char *bz_hid_dir(const char *addr);         /* sysfs dir of the kernel's BT HID 
 char *bz_hid_attr(BtDevice *d, const char *attr); /* stripped sysfs attribute of it, or NULL */
 gboolean bz_is_wii(BtDevice *d);           /* Wii Remote / Plus, Balance Board, Wii U Pro */
 gboolean bz_has_uuid(BtDevice *d, const char *short_uuid);
+char *bz_gatt_char(BtDevice *d, const char *short_uuid); /* object path, or NULL */
 void bz_set_busy(BtDevice *d, const char *label);
 
 void bz_call(const char *path, const char *iface, const char *method, GVariant *args,

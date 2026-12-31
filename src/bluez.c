@@ -491,6 +491,24 @@ void bz_poll_link(void) {
   app_dirty();
 }
 
+char *bz_gatt_char(BtDevice *d, const char *short_uuid) {
+  g_autofree char *full = g_strdup_printf("0000%s-0000-1000-8000-00805f9b34fb", short_uuid);
+  g_autofree char *prefix = g_strconcat(d->path, "/", NULL);
+  GList *objs = g_dbus_object_manager_get_objects(mgr);
+  char *found = NULL;
+  for (GList *l = objs; l && !found; l = l->next) {
+    const char *path = g_dbus_object_get_object_path(l->data);
+    if (!g_str_has_prefix(path, prefix))
+      continue;
+    g_autoptr(GDBusInterface) i = g_dbus_object_get_interface(l->data, BZ_GATT_CHAR);
+    g_autofree char *uuid = i ? bz_str(G_DBUS_PROXY(i), "UUID") : NULL;
+    if (uuid && g_ascii_strcasecmp(uuid, full) == 0)
+      found = g_strdup(path);
+  }
+  g_list_free_full(objs, g_object_unref);
+  return found;
+}
+
 void bz_set_busy(BtDevice *d, const char *label) {
   g_free(d->busy);
   d->busy = g_strdup(label);

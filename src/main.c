@@ -4,6 +4,7 @@
 #include "bluez.h"
 #include "config.h"
 #include "dsu.h"
+#include "identify.h"
 #include "info.h"
 #include "smart.h"
 #include "tray.h"
@@ -126,7 +127,7 @@ static void ctx_show(MenuCtx *c, GPtrArray *labels, const char *title, const cha
 /* ---------- device menus ---------- */
 
 enum { A_SMART, A_CONNECT, A_DISCONNECT, A_PAIR, A_TRUST, A_BLOCK, A_FAV, A_RENAME,
-       A_PROFILE, A_OUTPUT, A_WIIPAD, A_WIIMOTION, A_SERVICE, A_REPAIR, A_REMOVE };
+       A_PROFILE, A_OUTPUT, A_WIIPAD, A_WIIMOTION, A_SERVICE, A_REPAIR, A_IDENTIFY, A_REMOVE };
 
 static void confirm_remove(BtDevice *d);
 static void rename_device(BtDevice *d);
@@ -194,6 +195,7 @@ static void device_menu_cb(int idx, gpointer ud) {
   case A_WIIMOTION: toggle_wii_motion(); break;
   case A_SERVICE: service_menu(d); break;
   case A_REPAIR: smart_repair(d); break;
+  case A_IDENTIFY: identify_device(d); break;
   case A_REMOVE: confirm_remove(d); break;
   }
 }
@@ -215,6 +217,7 @@ static void device_menu(BtDevice *d) {
   ctx_add(c, l, A_FAV, NULL, config_is_fav(d->address) ? "Remove from favorites"
                                                         : "Add to favorites  (auto-reconnect)");
   ctx_add(c, l, A_RENAME, NULL, "Rename…");
+  ctx_add(c, l, A_IDENTIFY, NULL, "Identify…  (searches its model on Wikipedia)");
   if (conn && smart_is_audio(d)) {
     ctx_add(c, l, A_PROFILE, NULL, "Audio profile…");
     ctx_add(c, l, A_OUTPUT, NULL, "Use as audio output");
