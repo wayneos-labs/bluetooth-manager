@@ -32,7 +32,7 @@ Ubuntu 24.04 (or similar) with BlueZ 5.x and PipeWire (pipewire-pulse) or PulseA
 
 ```sh
 sudo apt install build-essential cmake pkg-config libglib2.0-dev libnotcurses-core-dev \
-                 bluez pulseaudio-utils rfkill
+                 bluez curl pulseaudio-utils rfkill
 ```
 
 `pulseaudio-utils` provides `pactl`, used for audio switching; it works with PipeWire too.
